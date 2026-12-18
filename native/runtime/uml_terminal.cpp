@@ -286,10 +286,14 @@ bool supportsRamMiB(double size) {
            size == 768 || size == 1024 || size == 1536 || size == 2048;
 }
 
+bool supportsRootMiB(double size) {
+    return size == 0 || size == 1024 || size == 2048 || size == 4096 || size == 8192;
+}
+
 void start(const std::string& filesDir, unsigned memoryMiB, unsigned rootMiB, const std::string& image, bool spaceTest, unsigned requestedCpus) {
     if (requestedCpus > 2) throw std::invalid_argument("Unsupported vCPU count");
     if (!supportsRamMiB(memoryMiB)) throw std::invalid_argument("Unsupported guest RAM size");
-    if (rootMiB != 0 && rootMiB != 1024 && rootMiB != 2048 && rootMiB != 4096 && rootMiB != 8192) throw std::invalid_argument("Unsupported root disk capacity");
+    if (!supportsRootMiB(rootMiB)) throw std::invalid_argument("Unsupported root disk capacity");
     if (running()) return;
     stop();
     terminal.earlyLog.clear();

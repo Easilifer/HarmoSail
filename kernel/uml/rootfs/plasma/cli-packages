@@ -10,3 +10,16 @@ iputils-ping
 unzip
 bash-completion
 ca-certificates
+tmux
+vim
+htop
+tree
+wget
+zip
+rsync
+ripgrep
+fd-find
+fzf
+zsh
+python3-pip
+python3-venv

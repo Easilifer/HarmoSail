@@ -52,7 +52,8 @@ napi_value start(napi_env env, napi_callback_info info) {
         if (count > 1 && (napi_get_value_double(env, args[1], &memory) != napi_ok ||
             !harmosail::uml::supportsRamMiB(memory)))
             throw std::invalid_argument("Unsupported guest RAM size");
-        if (count > 2 && (napi_get_value_double(env, args[2], &root) != napi_ok || (root != 0 && root != 1024)))
+        if (count > 2 && (napi_get_value_double(env, args[2], &root) != napi_ok ||
+            !harmosail::uml::supportsRootMiB(root)))
             throw std::invalid_argument("Unsupported root disk capacity");
         if (count > 4 && napi_get_value_bool(env, args[4], &spaceTest) != napi_ok)
             throw std::invalid_argument("Expected a storage test flag");

@@ -38,11 +38,12 @@ function sendKey(palette: AppPalette) {
   .fontSize(15).fontWeight(FontWeight.Bold).fontColor(palette.onAccent).backgroundColor(palette.accent)
 }
 
+const INITIAL_ROOT_MIB: number = 8192;
 let checkpoint: Promise<string> | undefined = undefined;
 PersistentStorage.persistProp<string>('umlBootDisk', '');
 PersistentStorage.persistProp<number>('umlBootMemory', 0);
 PersistentStorage.persistProp<number>('umlBootCpus', 0);
-PersistentStorage.persistProp<number>('umlRootCapacity', 0);
+PersistentStorage.persistProp<number>('umlRootCapacity', INITIAL_ROOT_MIB);
 PersistentStorage.persistProp<boolean>('desktopMouseMode', false);
 
 interface TerminalListItem {
@@ -210,7 +211,7 @@ struct UmlBoot {
   @State resumeRejected: boolean = false;
   @State spaceNotice: string = '';
   @StorageLink('umlBootMemory') nextMemory: number = 0;
-  @StorageLink('umlRootCapacity') rootCapacity: number = 0;
+  @StorageLink('umlRootCapacity') rootCapacity: number = INITIAL_ROOT_MIB;
   @State memoryLimit: number = 0;
   @StorageLink('umlBootCpus') nextCpus: number = 0;
   @State cpuLimit: number = 0;
@@ -1183,6 +1184,7 @@ struct UmlBoot {
     } else if (this.settingsPage === 'software') {
       this.sectionTitle('开发与命令行')
       this.menuText('Node.js、npm、Python 3、Git、curl、OpenSSH 客户端与服务端、jq、nano、less、unzip、bash-completion。')
+      this.menuText('tmux、Vim、htop、tree、wget、zip、rsync、ripgrep、fd-find、fzf、Zsh、Python pip 与 venv。')
       this.sectionTitle('DeepSeek Harness')
       this.menuText('官方 @deepseek-ai/dsh。终端运行 dsh；Web 模式可通过手机浏览器访问，账号和密钥由你自行配置。')
       this.sectionTitle('Linux 桌面')

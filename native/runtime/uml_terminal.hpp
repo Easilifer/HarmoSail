@@ -10,6 +10,7 @@ void start(const std::string& filesDir, unsigned memoryMiB = 0, unsigned rootMiB
 unsigned maxRamMiB();
 unsigned maxCpus();
 bool supportsRamMiB(double size);
+bool supportsRootMiB(double size);
 struct RamBacking { int64_t capacityBytes; int64_t allocatedBytes; };
 RamBacking ramBacking();
 struct Statistics { int64_t monotonicUs; int64_t cpuUs; int64_t scanoutUpdates; graphics::DisplayMemory graphicsMemory; graphics::GraphicsHolders virglHolders, venusHolders; };
