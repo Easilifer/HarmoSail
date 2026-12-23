@@ -34,16 +34,16 @@ export struct AppearanceSettings {
 
   build() {
     Column({ space: 16 }) {
-      Row({ space: 12 }) {
+      Row({ space: 6 }) {
         Text('终端字号').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.palette.foreground)
         Blank()
-        Button('−').id('terminal-font-smaller').width(42).height(36).fontSize(18).padding(0)
+        Button('−', { type: ButtonType.Normal }).id('terminal-font-smaller').width(54).height(34).borderRadius(8).fontSize(18).padding(0)
           .backgroundColor(this.palette.raised).fontColor(this.palette.foreground)
           .enabled(this.fontSize > 10).onClick(() => { this.fontSize--; })
-        Button(this.fontSize.toString()).id('terminal-font-reset').width(46).height(36).fontSize(15)
+        Button(this.fontSize.toString(), { type: ButtonType.Normal }).id('terminal-font-reset').width(54).height(34).borderRadius(8).fontSize(14)
           .padding(0).backgroundColor(this.palette.selected).fontColor(this.palette.selectedText)
           .accessibilityText('字号 ' + this.fontSize + '，点按重置').onClick(() => { this.fontSize = 14; })
-        Button('+').id('terminal-font-larger').width(42).height(36).fontSize(18).padding(0)
+        Button('+', { type: ButtonType.Normal }).id('terminal-font-larger').width(54).height(34).borderRadius(8).fontSize(18).padding(0)
           .backgroundColor(this.palette.raised).fontColor(this.palette.foreground)
           .enabled(this.fontSize < 24).onClick(() => { this.fontSize++; })
       }.width('100%')
