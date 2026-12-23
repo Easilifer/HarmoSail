@@ -17,6 +17,30 @@ export interface TerminalRun {
   background: number;
   bold: boolean;
 }
+export interface TerminalCell extends TerminalRun {
+  row: number;
+  column: number;
+  width: number;
+}
+export interface TerminalFrame {
+  history: TerminalRun[];
+  cells: TerminalCell[];
+  rows: number;
+  cols: number;
+  cursorRow: number;
+  cursorColumn: number;
+  cursorVisible: boolean;
+  pendingWrap: boolean;
+  alternate: boolean;
+  mouse: boolean;
+  reply: string;
+}
+export interface TerminalViewport {
+  update(text: string, rows: number, cols: number): TerminalFrame;
+  key(name: string, modifiers: number): string;
+  mouse(row: number, col: number, button: number, modifiers: number): Uint8Array;
+}
+export const terminalCreateViewport: () => TerminalViewport;
 export const terminalCreateScreen: () => (text: string) => string;
 export const terminalCreateStyledScreen: (reply?: (text: string) => void) => (text: string) => TerminalRun[];
 export const terminalRead: () => Uint8Array;

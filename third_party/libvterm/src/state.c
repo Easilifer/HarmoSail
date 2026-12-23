@@ -1987,6 +1987,7 @@ static int on_resize(int rows, int cols, void *user)
   VTermStateFields fields = {
     .pos       = state->pos,
     .lineinfos = { [0] = state->lineinfos[0], [1] = state->lineinfos[1] },
+    .pending_wrap = -1,
   };
 
   if(state->callbacks && state->callbacks->resize) {
@@ -2024,7 +2025,11 @@ static int on_resize(int rows, int cols, void *user)
 
   state->lineinfo = state->lineinfos[state->mode.alt_screen ? BUFIDX_ALTSCREEN : BUFIDX_PRIMARY];
 
-  if(state->at_phantom && state->pos.col < cols-1) {
+  UBOUND(state->saved.pos.row, rows - 1);
+  UBOUND(state->saved.pos.col, cols - 1);
+  if(fields.pending_wrap >= 0)
+    state->at_phantom = fields.pending_wrap;
+  else if(state->at_phantom && state->pos.col < cols-1) {
     state->at_phantom = 0;
     state->pos.col++;
   }
@@ -2038,7 +2043,7 @@ static int on_resize(int rows, int cols, void *user)
   if(state->pos.col >= cols)
     state->pos.col = cols - 1;
 
-  updatecursor(state, &oldpos, 1);
+  updatecursor(state, &oldpos, fields.pending_wrap < 0);
 
   return 1;
 }
@@ -2139,6 +2144,11 @@ void vterm_state_reset(VTermState *state, int hard)
 void vterm_state_get_cursorpos(const VTermState *state, VTermPos *cursorpos)
 {
   *cursorpos = state->pos;
+}
+
+int vterm_state_get_pending_wrap(const VTermState *state)
+{
+  return state->at_phantom;
 }
 
 void vterm_state_set_callbacks(VTermState *state, const VTermStateCallbacks *callbacks, void *user)

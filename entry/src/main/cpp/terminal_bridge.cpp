@@ -77,8 +77,7 @@ napi_value send(napi_env env, napi_callback_info info) {
     }
     catch (const std::exception& e) { napi_throw_error(env, nullptr, e.what()); return nullptr; }
 }
-napi_value read(napi_env env, napi_callback_info) {
-    auto text = harmosail::uml::read();
+napi_value bytes(napi_env env, const std::string& text) {
     void *data;
     napi_value buf, value;
     if (napi_create_arraybuffer(env, text.size(), &data, &buf) != napi_ok) {
@@ -87,6 +86,125 @@ napi_value read(napi_env env, napi_callback_info) {
     if (!text.empty()) std::memcpy(data, text.data(), text.size());
     napi_create_typedarray(env, napi_uint8_array, text.size(), buf, 0, &value);
     return value;
+}
+napi_value read(napi_env env, napi_callback_info) {
+    return bytes(env, harmosail::uml::read());
+}
+
+napi_value integer(napi_env env, int number) {
+    napi_value result;
+    if (napi_create_int32(env, number, &result) != napi_ok) throw std::runtime_error("Invalid terminal number");
+    return result;
+}
+
+napi_value stringValue(napi_env env, const std::string& text) {
+    napi_value result;
+    if (napi_create_string_utf8(env, text.data(), text.size(), &result) != napi_ok)
+        throw std::runtime_error("Invalid terminal text");
+    return result;
+}
+
+void field(napi_env env, napi_value object, const char* name, napi_value value) {
+    if (napi_set_named_property(env, object, name, value) != napi_ok)
+        throw std::runtime_error("Cannot set terminal property");
+}
+
+napi_value styledRuns(napi_env env, const std::vector<harmosail::TerminalRun>& runs) {
+    napi_value result;
+    if (napi_create_array_with_length(env, runs.size(), &result) != napi_ok)
+        throw std::runtime_error("Cannot allocate terminal runs");
+    for (size_t index = 0; index < runs.size(); ++index) {
+        const auto& run = runs[index];
+        napi_value item;
+        if (napi_create_object(env, &item) != napi_ok) throw std::runtime_error("Cannot create terminal run");
+        field(env, item, "text", stringValue(env, run.text));
+        field(env, item, "foreground", integer(env, run.style.foreground));
+        field(env, item, "background", integer(env, run.style.background));
+        field(env, item, "bold", boolean(env, run.style.bold));
+        if (run.row >= 0) {
+            field(env, item, "row", integer(env, run.row));
+            field(env, item, "column", integer(env, run.column));
+            field(env, item, "width", integer(env, run.width));
+        }
+        if (napi_set_element(env, result, index, item) != napi_ok)
+            throw std::runtime_error("Cannot read terminal styles");
+    }
+    return result;
+}
+
+int numberArg(napi_env env, napi_value value) {
+    int32_t result;
+    if (napi_get_value_int32(env, value, &result) != napi_ok) throw std::invalid_argument("Invalid terminal argument");
+    return result;
+}
+
+template<size_t arity>
+harmosail::ConsoleScreen& viewport(napi_env env, napi_callback_info info, napi_value (&args)[arity]) {
+    size_t count = arity;
+    napi_value self;
+    void* handle = nullptr;
+    if (napi_get_cb_info(env, info, &count, args, &self, nullptr) != napi_ok || count != arity ||
+        napi_unwrap(env, self, &handle) != napi_ok || !handle)
+        throw std::invalid_argument("Invalid terminal viewport");
+    return *static_cast<harmosail::ConsoleScreen*>(handle);
+}
+
+napi_value updateViewport(napi_env env, napi_callback_info info) {
+    try {
+        napi_value args[3], result;
+        auto& screen = viewport(env, info, args);
+        screen.resize(numberArg(env, args[1]), numberArg(env, args[2]));
+        screen.write(textArg(env, args[0], 512 * 1024));
+        const auto view = screen.frame();
+        if (napi_create_object(env, &result) != napi_ok) throw std::runtime_error("Cannot create terminal frame");
+        field(env, result, "history", styledRuns(env, view.history));
+        field(env, result, "cells", styledRuns(env, view.cells));
+        field(env, result, "rows", integer(env, view.rows));
+        field(env, result, "cols", integer(env, view.cols));
+        field(env, result, "cursorRow", integer(env, view.cursorRow));
+        field(env, result, "cursorColumn", integer(env, view.cursorColumn));
+        field(env, result, "cursorVisible", boolean(env, view.cursorVisible));
+        field(env, result, "pendingWrap", boolean(env, view.pendingWrap));
+        field(env, result, "alternate", boolean(env, view.alternate));
+        field(env, result, "mouse", boolean(env, view.mouse));
+        field(env, result, "reply", stringValue(env, screen.takeReplies()));
+        return result;
+    } catch (const std::exception& error) { napi_throw_error(env, nullptr, error.what()); return nullptr; }
+}
+
+napi_value viewportKey(napi_env env, napi_callback_info info) {
+    try {
+        napi_value args[2];
+        auto& screen = viewport(env, info, args);
+        return stringValue(env, screen.key(textArg(env, args[0], 32), numberArg(env, args[1])));
+    } catch (const std::exception& error) { napi_throw_error(env, nullptr, error.what()); return nullptr; }
+}
+
+napi_value viewportMouse(napi_env env, napi_callback_info info) {
+    try {
+        napi_value args[4];
+        auto& screen = viewport(env, info, args);
+        return bytes(env, screen.mouse(numberArg(env, args[0]), numberArg(env, args[1]),
+            numberArg(env, args[2]), numberArg(env, args[3])));
+    } catch (const std::exception& error) { napi_throw_error(env, nullptr, error.what()); return nullptr; }
+}
+
+napi_value createViewport(napi_env env, napi_callback_info) {
+    try {
+        auto screen = std::make_unique<harmosail::ConsoleScreen>(30, 44);
+        napi_value result;
+        napi_property_descriptor methods[] = {
+            {"update", nullptr, updateViewport}, {"key", nullptr, viewportKey}, {"mouse", nullptr, viewportMouse}
+        };
+        if (napi_create_object(env, &result) != napi_ok ||
+            napi_define_properties(env, result, sizeof(methods) / sizeof(methods[0]), methods) != napi_ok ||
+            napi_wrap(env, result, screen.get(), [](napi_env, void* data, void*) {
+                delete static_cast<harmosail::ConsoleScreen*>(data);
+            }, nullptr, nullptr) != napi_ok)
+            throw std::runtime_error("Cannot create terminal viewport");
+        screen.release();
+        return result;
+    } catch (const std::exception& error) { napi_throw_error(env, nullptr, error.what()); return nullptr; }
 }
 // Each PTY owns a parser and routes terminal replies back to that PTY.
 struct ScreenRenderer {
@@ -122,24 +240,7 @@ napi_value render(napi_env env, napi_callback_info info) {
                 throw std::runtime_error("Cannot read terminal screen");
             return result;
         }
-        const auto runs = screen.styledSnapshot();
-        if (napi_create_array_with_length(env, runs.size(), &result) != napi_ok)
-            throw std::runtime_error("Cannot allocate terminal runs");
-        for (size_t i = 0; i < runs.size(); ++i) {
-            const auto& run = runs[i];
-            napi_value item, text, foreground, background;
-            if (napi_create_object(env, &item) != napi_ok ||
-                napi_create_string_utf8(env, run.text.data(), run.text.size(), &text) != napi_ok ||
-                napi_create_int32(env, run.style.foreground, &foreground) != napi_ok ||
-                napi_create_int32(env, run.style.background, &background) != napi_ok ||
-                napi_set_named_property(env, item, "text", text) != napi_ok ||
-                napi_set_named_property(env, item, "foreground", foreground) != napi_ok ||
-                napi_set_named_property(env, item, "background", background) != napi_ok ||
-                napi_set_named_property(env, item, "bold", boolean(env, run.style.bold)) != napi_ok ||
-                napi_set_element(env, result, i, item) != napi_ok)
-                throw std::runtime_error("Cannot read terminal styles");
-        }
-        return result;
+        return styledRuns(env, screen.styledSnapshot());
     }
     catch (const std::exception& e) { napi_throw_error(env, nullptr, e.what()); return nullptr; }
 }
@@ -515,6 +616,7 @@ void registerTerminal(napi_env env, napi_value exports) {
         {"hasNativeLinux", nullptr, available}, {"hasAndroidLinux", nullptr, androidAvailable}, {"terminalStart", nullptr, start},
         {"terminalSend", nullptr, send}, {"terminalRead", nullptr, read}, {"terminalCreateScreen", nullptr, createScreen<false>},
         {"terminalCreateStyledScreen", nullptr, createScreen<true>},
+        {"terminalCreateViewport", nullptr, createViewport},
         {"terminalRunning", nullptr, running}, {"terminalStop", nullptr, stop},
         {"terminalEndReason", nullptr, endReason},
         {"terminalMemoryPressure", nullptr, memoryPressure}, {"terminalSessionVisible", nullptr, sessionVisible}, {"terminalTakeRestartNotice", nullptr, takeRestartNotice},
