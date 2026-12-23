@@ -84,7 +84,7 @@ export struct TerminalKeyboard {
 
   private tap(name: string): void {
     this.cancelHold();
-    if (this.repeated !== name && !this.disabled && (!this.reading || this.paging)) {
+    if (this.repeated !== name && !this.disabled) {
       this.feedback();
       this.action(name);
     }
@@ -164,47 +164,51 @@ export struct TerminalKeyboard {
   }
 
   @Builder
-  browseButton(name: string, label: string, id: string) {
-    Button(label, { type: ButtonType.Normal }).id(id)
-      .height(36).layoutWeight(1).borderRadius(8).padding({ left: 2, right: 2 })
-      .fontSize(14).labelStyle({ maxLines: 1, minFontSize: 11, maxFontSize: 14 })
-      .fontColor(name === 'Show' ? this.palette.selectedText : this.palette.foreground)
-      .backgroundColor(name === 'Show' ? this.palette.selected : this.palette.raised)
-      .focusOnTouch(false).enabled(!this.disabled)
+  readingAction(name: string, id: string, icon: Resource, description: string, weight: number, showText: boolean) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 5 }) {
+        SymbolGlyph(icon).fontSize(name === 'Show' ? 20 : 16)
+          .fontColor([name === 'Show' ? this.palette.accent : this.palette.secondary])
+        if (showText) {
+          Text(description).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.palette.secondary)
+            .maxLines(1).minFontSize(10).maxFontSize(13)
+        }
+      }.justifyContent(FlexAlign.Center).width('100%').height('100%')
+        .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None)
+    }.id(id).accessibilityText(description).focusOnTouch(false)
+      .layoutWeight(weight).height(36).padding(0).borderRadius(8)
+      .backgroundColor(Color.Transparent).enabled(!this.disabled)
       .onTouch((event: TouchEvent) => this.hold(name, event))
       .onClick(() => this.tap(name))
   }
 
+  @Builder
+  readingBar() {
+    Row() {
+      if (this.paging) {
+        this.readingAction('Select', 'terminal-select', $r('sys.symbol.textformat'), '选字', 102, true)
+      } else {
+        this.readingAction('Pager', 'terminal-pager', $r('sys.symbol.arrow_up_and_down_square_portrait'),
+          '滑动翻页', 102, true)
+      }
+      Divider().vertical(true).height(16).color(this.palette.border)
+      if (this.paging) {
+        this.readingAction('PgUp', 'terminal-page-up', $r('sys.symbol.chevron_up'), '上页', 44, false)
+        this.readingAction('PgDn', 'terminal-page-down', $r('sys.symbol.chevron_down'), '下页', 44, false)
+        this.readingAction('Latest', 'terminal-latest', $r('sys.symbol.arrow_down_to_line'), '最新', 44, false)
+      } else {
+        this.readingAction('Cursor', 'terminal-return', $r('sys.symbol.arrow_down_to_line'), '回到光标', 132, true)
+      }
+      Divider().vertical(true).height(16).color(this.palette.border)
+      this.readingAction('Show', 'terminal-expand', $r('sys.symbol.keyboard'), '展开键盘', 48, false)
+    }.width('100%').constraintSize({ maxWidth: 292 }).height(44).padding(4)
+      .borderRadius(12).backgroundColor(this.palette.surface).margin({ top: 4, bottom: 4 })
+  }
+
   build() {
     Column() {
-      if (this.reading && this.paging) {
-        Row({ space: 5 }) {
-          this.browseButton('Select', '选字', 'terminal-select')
-          this.browseButton('PgUp', '↑ 上页', 'terminal-page-up')
-          this.browseButton('PgDn', '↓ 下页', 'terminal-page-down')
-          this.browseButton('Latest', '最新', 'terminal-latest')
-          this.browseButton('Show', '键盘', 'terminal-expand')
-        }.width('100%')
-      } else if (this.reading) {
-        Row({ space: 5 }) {
-          Button('↓ 回到光标', { type: ButtonType.Normal }).id('terminal-return')
-            .fontSize(14).fontColor(this.palette.secondary).backgroundColor(Color.Transparent)
-            .layoutWeight(1).padding(2).labelStyle({ maxLines: 1, minFontSize: 11, maxFontSize: 14 })
-            .focusOnTouch(false).height(36).onClick(() => this.action('Cursor'))
-          Button('滑动翻页', { type: ButtonType.Normal }).id('terminal-pager')
-            .height(36).layoutWeight(1).borderRadius(9).padding(2)
-            .fontSize(14).labelStyle({ maxLines: 1, minFontSize: 11, maxFontSize: 14 })
-            .fontColor(this.palette.accent).backgroundColor(this.palette.raised)
-            .focusOnTouch(false).enabled(!this.disabled).onClick(() => this.action('Pager'))
-          Button({ type: ButtonType.Normal }) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.keyboard')).fontSize(16).fontColor([this.palette.selectedText])
-              Text('展开键盘').fontSize(14).fontColor(this.palette.selectedText)
-            }
-          }.id('terminal-expand').height(36).layoutWeight(1).padding(2).borderRadius(9)
-            .focusOnTouch(false).backgroundColor(this.palette.selected).enabled(!this.disabled)
-            .onClick(() => this.action('Show'))
-        }.width('100%')
+      if (this.reading) {
+        this.readingBar()
       } else {
         Column() {
           ForEach(shortcutRows(shortcutList(this.shortcuts), this.keyboardWidth - 2 * keyboardGutter), (row: string[]) => {
@@ -222,7 +226,6 @@ export struct TerminalKeyboard {
         }
       }
     }.width('100%').padding({ left: this.reading ? keyboardGutter : 0, right: this.reading ? keyboardGutter : 0 })
-      .backgroundColor(this.reading ? this.palette.background : Color.Transparent)
       .enabled(!this.disabled || this.reading)
   }
 }

@@ -171,9 +171,12 @@ def main():
             raise RuntimeError('Opening the system keyboard changed shortcut wrapping')
         tap('terminal-key-Hide')
         tap('terminal-return')
+        keyboard_position = position(wait_control('terminal-expand'))
         tap('terminal-pager')
         for button in ('terminal-page-up', 'terminal-page-down', 'terminal-latest'):
             wait_control(button, lambda n: n.get('enabled') == 'true')
+        if position(wait_control('terminal-expand')) != keyboard_position:
+            raise RuntimeError('The keyboard button moved when paging was enabled')
         tap('terminal-select')
         # A short tap on the transcript must also restore the phone editor.
         tap('uml-console')
