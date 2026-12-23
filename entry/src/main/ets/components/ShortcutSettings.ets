@@ -56,7 +56,7 @@ export struct ShortcutSettings {
 
   @Builder
   slot(index: number) {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       if (this.keys[index]) {
         TerminalKeyFace({ label: shortcutLabel(this.keys[index]), keyboardSwitch: this.keys[index] === 'Switch',
           faceHeight: keyHeight(this.keySize) - 8, font: keyFont(this.keySize), selected: this.target === index })
@@ -87,7 +87,7 @@ export struct ShortcutSettings {
 
   @Builder
   choice(name: string) {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       TerminalKeyFace({ label: shortcutLabel(name), keyboardSwitch: name === 'Switch',
         faceHeight: keyHeight(this.keySize) - 8, font: keyFont(this.keySize) })
     }.id('shortcut-add-' + name).width('12.5%').height(keyHeight(this.keySize))

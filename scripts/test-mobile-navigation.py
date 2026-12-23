@@ -66,6 +66,14 @@ def main():
         wait_control('terminal-key-Switch')
         wait_control('terminal-key-Hide')
 
+    def shortcuts_wrapped():
+        # The system IME changes height, not the width available to the shortcut bar.
+        shell(f'uitest dumpLayout -b {bundle} -p {temporary}')
+        nodes = controls(json.loads(shell('cat ' + temporary)))
+        first = position(nodes['uml-control-keys']).split()[1]
+        last = position(nodes['terminal-key-Hide']).split()[1]
+        return first != last
+
     def remove_test_shortcuts():
         tap('mobile-settings')
         tap('menu-shortcuts')
@@ -156,13 +164,19 @@ def main():
         if field.get('text'):
             raise RuntimeError('The terminal already has a draft. Run on an idle test session.')
         configure_shortcuts()
+        wrapped = shortcuts_wrapped()
         draft = shell_text('uname -m') if args.octal_commands else 'uname -m'
         stage(draft)
+        if shortcuts_wrapped() != wrapped:
+            raise RuntimeError('Opening the system keyboard changed shortcut wrapping')
         tap('terminal-key-Hide')
         tap('terminal-return')
+        keyboard_position = position(wait_control('terminal-expand'))
         tap('terminal-pager')
         for button in ('terminal-page-up', 'terminal-page-down', 'terminal-latest'):
             wait_control(button, lambda n: n.get('enabled') == 'true')
+        if position(wait_control('terminal-expand')) != keyboard_position:
+            raise RuntimeError('The keyboard button moved when paging was enabled')
         tap('terminal-select')
         # A short tap on the transcript must also restore the phone editor.
         tap('uml-console')

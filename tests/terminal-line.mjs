@@ -370,6 +370,17 @@ test('shortcut bar starts with the original single row and wraps once, including
   assert.deepEqual([0,1,2].map(keyFont), [9,10,11]);
 });
 
+test('unfolding fits the saved shortcuts in a single row without changing their order', () => {
+  const keys = [...shortcutList(defaultShortcuts), 'Switch'];
+  assert.deepEqual(shortcutRows(keys, 467), [keys.slice(0, 8), ['Switch']]);
+  assert.deepEqual(shortcutRows(keys, 468), [keys]);
+  const full = keys.concat(functionKeys.slice(0, 7));
+  assert.deepEqual(shortcutRows(full, 920), [full]);
+  assert.deepEqual(shortcutRows(full, 360), [full.slice(0, 8), full.slice(8)]);
+  assert.deepEqual(shortcutRows(full.concat('Esc'), 1024), [full]);
+  assert.deepEqual(shortcutRows([], 920), []);
+});
+
 test('removing the switch or a locked modifier cannot strand the session or send a draft', () => {
   const {input, sent} = fixture();
   input.insert('saved');
