@@ -39,9 +39,10 @@ int rgb(VTermScreen* screen, VTermColor color) {
     return color.rgb.red << 16 | color.rgb.green << 8 | color.rgb.blue;
 }
 
-Runs renderLine(VTermScreen* screen, const VTermScreenCell* cells, int count) {
+Runs renderLine(VTermScreen* screen, const VTermScreenCell* cells, int count, int row = -1) {
     Runs line;
     int padding = 0;
+    bool separate = false;
     for (int i = 0; i < count; ++i) {
         const auto& cell = cells[i];
         if (cell.chars[0] == UINT32_MAX) continue;
@@ -53,10 +54,15 @@ Runs renderLine(VTermScreen* screen, const VTermScreenCell* cells, int count) {
         }
         if (!cell.chars[0] && style.background < 0) { ++padding; continue; }
         if (padding) {
-            nextText(line).append(padding, ' ');
+            line.push_back({std::string(padding, ' '), {}, row, i - padding, padding});
             padding = 0;
         }
-        auto& text = nextText(line, style);
+        const bool wide = cell.width > 1 || cell.chars[1] != 0;
+        if (line.empty() || !(line.back().style == style) || (row >= 0 && (wide || separate)))
+            line.push_back({{}, style, row, i});
+        separate = wide;
+        line.back().width += std::max<int>(1, cell.width);
+        auto& text = line.back().text;
         if (!cell.chars[0]) text += ' ';
         for (auto cp : cell.chars) {
             if (!cp) break;
@@ -79,6 +85,8 @@ struct ConsoleScreen::Terminal {
     std::deque<Runs> history;
     size_t historyBytes = 0;
     bool alternate = false;
+    bool visible = true;
+    bool mouse = false;
     std::string replies;
     VTermScreenCallbacks callbacks{};
 
@@ -104,11 +112,15 @@ struct ConsoleScreen::Terminal {
             return 1;
         };
         callbacks.settermprop = [](VTermProp prop, VTermValue* value, void* user) {
-            if (prop == VTERM_PROP_ALTSCREEN) static_cast<Terminal*>(user)->alternate = value->boolean;
+            auto& self = *static_cast<Terminal*>(user);
+            if (prop == VTERM_PROP_ALTSCREEN) self.alternate = value->boolean;
+            if (prop == VTERM_PROP_CURSORVISIBLE) self.visible = value->boolean;
+            if (prop == VTERM_PROP_MOUSE) self.mouse = value->number != VTERM_PROP_MOUSE_NONE;
             return 1;
         };
         vterm_set_utf8(vt.get(), 1);
         vterm_screen_enable_altscreen(screen, 1);
+        vterm_screen_enable_reflow(screen, true);
         vterm_screen_set_callbacks(screen, &callbacks, this);
         vterm_output_set_callback(vt.get(), [](const char* bytes, size_t size, void* user) {
             auto& replies = static_cast<Terminal*>(user)->replies;
@@ -143,25 +155,93 @@ void ConsoleScreen::write(std::string_view input) {
     }
 }
 
-std::vector<TerminalRun> ConsoleScreen::styledSnapshot() const {
+void ConsoleScreen::resize(int rows, int cols) {
+    if (rows < 2 || rows > 200 || cols < 2 || cols > 500)
+        throw std::invalid_argument("Invalid console dimensions");
+    auto& screen = *terminal_;
+    if (rows == screen.rows && cols == screen.cols) return;
+    vterm_set_size(screen.vt.get(), rows, cols);
+    screen.rows = rows;
+    screen.cols = cols;
+}
+
+std::string ConsoleScreen::key(std::string_view name, int modifiers) {
+    if (modifiers < 0 || modifiers > VTERM_ALL_MODS_MASK) return {};
+    auto* vt = terminal_->vt.get();
+    static constexpr std::pair<std::string_view, VTermKey> keys[] = {
+        {"Enter", VTERM_KEY_ENTER}, {"Esc", VTERM_KEY_ESCAPE}, {"Backspace", VTERM_KEY_BACKSPACE},
+        {"Tab", VTERM_KEY_TAB}, {"Up", VTERM_KEY_UP}, {"Down", VTERM_KEY_DOWN},
+        {"Left", VTERM_KEY_LEFT}, {"Right", VTERM_KEY_RIGHT}, {"Home", VTERM_KEY_HOME},
+        {"End", VTERM_KEY_END}, {"PgUp", VTERM_KEY_PAGEUP}, {"PgDn", VTERM_KEY_PAGEDOWN},
+        {"Ins", VTERM_KEY_INS}, {"Del", VTERM_KEY_DEL}
+    };
+    auto code = VTERM_KEY_NONE;
+    if (name == "PasteStart") vterm_keyboard_start_paste(vt);
+    else if (name == "PasteEnd") vterm_keyboard_end_paste(vt);
+    else {
+        for (const auto& item : keys)
+            if (item.first == name) code = item.second;
+        if (name.size() >= 2 && name.front() == 'F') {
+            for (int index = 1; index <= 12; ++index)
+                if (name.substr(1) == std::to_string(index))
+                    code = static_cast<VTermKey>(VTERM_KEY_FUNCTION_0 + index);
+        }
+        if (code == VTERM_KEY_NONE) return {};
+        vterm_keyboard_key(vt, code, static_cast<VTermModifier>(modifiers));
+    }
+    return takeReplies();
+}
+
+std::string ConsoleScreen::mouse(int row, int col, int button, int modifiers) {
+    auto& screen = *terminal_;
+    if (!screen.mouse || row < 0 || row >= screen.rows || col < 0 || col >= screen.cols ||
+        (button != 1 && button != 4 && button != 5) || modifiers < 0 || modifiers > VTERM_ALL_MODS_MASK)
+        return {};
+    auto* vt = screen.vt.get();
+    const auto mask = static_cast<VTermModifier>(modifiers);
+    vterm_mouse_move(vt, row, col, mask);
+    vterm_mouse_button(vt, button, true, mask);
+    if (button == 1) vterm_mouse_button(vt, button, false, mask);
+    return takeReplies();
+}
+
+ConsoleFrame ConsoleScreen::frame() const {
     const auto& t = *terminal_;
-    Runs result;
+    ConsoleFrame result{};
+    result.rows = t.rows;
+    result.cols = t.cols;
+    result.alternate = t.alternate;
+    result.mouse = t.mouse;
+    result.cursorVisible = t.visible;
     if (!t.alternate) {
-        for (const auto& line : t.history) appendRuns(result, line);
+        for (const auto& line : t.history) appendRuns(result.history, line);
     }
     VTermPos cursor;
-    vterm_state_get_cursorpos(vterm_obtain_state(t.vt.get()), &cursor);
+    auto* state = vterm_obtain_state(t.vt.get());
+    vterm_state_get_cursorpos(state, &cursor);
+    result.pendingWrap = vterm_state_get_pending_wrap(state);
+    result.cursorRow = cursor.row;
+    result.cursorColumn = cursor.col;
     std::vector<VTermScreenCell> cells(t.cols);
-    int last = -1;
     for (int row = 0; row < t.rows; ++row) {
         for (int col = 0; col < t.cols; ++col)
             vterm_screen_get_cell(t.screen, {row, col}, &cells[col]);
-        auto line = renderLine(t.screen, cells.data(), t.cols);
-        if (line.empty() && row > cursor.row) continue;
-        if (row > 0) nextText(result).append(last < 0 ? row : row - last, '\n');
-        appendRuns(result, line);
-        last = row;
+        auto line = renderLine(t.screen, cells.data(), t.cols, row);
+        for (auto& run : line) result.cells.push_back(std::move(run));
     }
+    return result;
+}
+
+std::vector<TerminalRun> ConsoleScreen::styledSnapshot() const {
+    auto view = frame();
+    auto result = std::move(view.history);
+    int row = 0;
+    for (const auto& cell : view.cells) {
+        if (cell.row > row) nextText(result).append(cell.row - row, '\n');
+        nextText(result, cell.style) += cell.text;
+        row = cell.row;
+    }
+    if (view.cursorRow > row) nextText(result).append(view.cursorRow - row, '\n');
     return result;
 }
 

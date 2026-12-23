@@ -42,6 +42,17 @@ Application views captured on Pura X Max. Select an image for a closer look.
 | Storage and resources | A read-only Debian system with a persistent writable overlay, initially 2 GiB and expandable to 4 or 8 GiB. CPU and memory limits are configurable. In-place upgrades retain user data. |
 | Networking | A virtual network provides guest internet access. Host loopback port 8080 forwards to Debian, so the phone browser can open local services without a bundled Chromium. |
 
+### Mobile terminal
+
+The terminal in this source tree updates the Linux PTY dimensions when the available space or font size changes. Prompts can use the full row before input wraps. Adjust the font under App Settings → Appearance. Tap the number to restore the default.
+
+- Tap the input line or tap the terminal while it follows the cursor to reopen the phone keyboard. Your draft and caret position are preserved. Scrolling through history, selecting text and swiping through pages keep the keyboard hidden.
+- Open App Settings → 键盘快捷键 to choose small, medium or large keys. The default row contains Ctrl, Ctrl+C, Tab, four arrows and Enter. Drag available keys into the preview, drag to reorder or tap to add and remove. Keys wrap after eight, with two rows at most. The built-in keyboard defaults to Compact (精简). Full (完整) adds a PC-style layout with dedicated function and navigation keys. Auto (自动) uses Full when the keyboard has at least 600 vp of width. These settings are saved locally.
+- Add the keyboard icon with two arrows to switch between the built-in keyboard and the system IME. The shortcut bar and built-in keyboard use system haptic feedback. Input mode (行输入), collapse (收起), modifiers, combinations, function keys and shell symbols are optional. Tap Ctrl, Alt or Shift before another key, double-tap to lock and tap again to release. Long-press Ctrl for common combinations and Esc.
+- Line mode keeps a local draft until submission. Switching to the alternate screen in Vim or Nano selects live input automatically. You can also switch manually. Enable mouse reporting in the program for taps and scrolling, for example with `:set mouse=a` in Vim or `nano -m`. The page-key swipe fallback for full-screen programs without mouse reporting can be disabled in Appearance.
+- Use the system back gesture or the optional 收起 key to hide the keyboard and shortcuts while keeping the draft, caret and modifiers. Swipes initially scroll the local view. Long-press text and drag either handle to select across scrollback and the active screen. 回到光标 scrolls to the local end. 展开键盘 restores input.
+- In programs that support page keys, including Codex, tap 收起 → 滑动翻页. Swipe down for earlier output or up for later output. Tapping or holding 上页 and 下页 also sends PgUp and PgDn. 最新 sends Ctrl+End. Tap 选字 or use the system back gesture to resume local selection, or tap 键盘 to resume typing. On the alternate screen you can only select the text currently displayed.
+
 ### Included software
 
 The full image includes **Node.js 26.14.0**, **npm 11.21.3** and official **DeepSeek Harness 0.2.2-rc.5** with pinned dependencies. Node is installed system-wide, without nvm; npm defaults to `https://registry.npmmirror.com`.

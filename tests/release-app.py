@@ -70,7 +70,8 @@ class ReleaseApp(unittest.TestCase):
             check.check_app(self.package(), self.root)
 
     def test_reject_background_sensitive_permission(self):
-        self.module['requestPermissions'][2]['usedScene']['when'] = 'always'
+        location = next(p for p in self.module['requestPermissions'] if p['name'] == 'ohos.permission.LOCATION')
+        location['usedScene']['when'] = 'always'
         with self.assertRaisesRegex(ValueError, 'foreground'):
             check.check_app(self.package(), self.root)
 

@@ -35,7 +35,10 @@ def main():
         while time.monotonic() < end:
             try:
                 if 'saved to' in shell(f'uitest dumpLayout -b {bundle} -p {temporary}'):
-                    node = controls(json.loads(shell('cat ' + temporary))).get(key)
+                    nodes = controls(json.loads(shell('cat ' + temporary)))
+                    if key == 'uml-console' and 'uml-prompt' in nodes:
+                        raise RuntimeError('Scrollback and active output still use separate text controls')
+                    node = nodes.get(key)
                     if node and matches(node):
                         return node
             except (ValueError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
@@ -45,6 +48,32 @@ def main():
 
     def tap(key):
         shell('uitest uiInput click ' + position(wait_control(key, lambda n: n.get('enabled') == 'true')))
+
+    def configure_shortcuts():
+        # Only append test keys to an idle default bar. Preserve the user's key size.
+        expected = {'uml-control-keys', 'uml-interrupt', 'uml-send'} | {'uml-shortcut-' + str(i) for i in range(5)}
+        shell(f'uitest dumpLayout -b {bundle} -p {temporary}')
+        nodes = controls(json.loads(shell('cat ' + temporary)))
+        if not expected.issubset(nodes) or any(k.startswith(('terminal-key-', 'terminal-pc-')) for k in nodes):
+            raise RuntimeError('Run on a test session with the default terminal shortcuts.')
+        tap('mobile-settings')
+        tap('menu-shortcuts')
+        tap('shortcut-add-Switch')
+        wait_control('shortcut-slot-8')
+        tap('shortcut-add-Hide')
+        wait_control('shortcut-slot-9')
+        tap('settings-done')
+        wait_control('terminal-key-Switch')
+        wait_control('terminal-key-Hide')
+
+    def remove_test_shortcuts():
+        tap('mobile-settings')
+        tap('menu-shortcuts')
+        tap('shortcut-slot-9')
+        wait_control('shortcut-add-Hide')
+        tap('shortcut-slot-8')
+        wait_control('shortcut-add-Switch')
+        tap('settings-done')
 
     def stage(text):
         field = wait_control('uml-command', lambda n: not n.get('text'))
@@ -82,14 +111,16 @@ def main():
         tap('uml-send')
         wait_control('uml-console', lambda n: 'ready-' + token in n.get('text', '').splitlines())
         stage(text)
-        for key in ('Tab', '←', '↑', '↓', '→'):
-            tap(key)
+        for index in range(5):
+            tap('uml-shortcut-' + str(index))
+        tap('terminal-key-Switch')
         tap('uml-control-keys')
-        tap('Ctrl+L')
+        tap('terminal-pc-l')
         tap('uml-interrupt')
+        tap('terminal-key-Switch')
         node = wait_control('uml-console', lambda n: 'done-' + token in n.get('text', '').splitlines())
         received = node['text'].split('ready-' + token + '\n')[-1].split('done-' + token)[0].strip()
-        if received != expected.hex(' '):
+        if ''.join(received.split()) != expected.hex():
             raise RuntimeError(f'Unexpected guest TTY bytes: {received!r}')
         return received
 
@@ -106,13 +137,39 @@ def main():
             raise RuntimeError('Overwritten progress is still visible in the terminal')
         return final
 
+    def verify_continuous_output():
+        # A terminal holds at most 200 live rows. A single selection surface
+        # must contain both the first line in scrollback and the latest output.
+        count = 216
+        token = secrets.token_hex(3)
+        expected = [f'{token}-{number:03d}' for number in range(1, count + 1)]
+        stage(shell_text(f"printf '{token}-%03d\\n' {{1..{count}}}"))
+        tap('uml-send')
+        node = wait_control('uml-console', lambda n: expected[-1] in n.get('text', '').splitlines())
+        if '\n'.join(expected) not in node['text']:
+            raise RuntimeError('Terminal output is discontinuous across scrollback and the live screen')
+        return count
+
     try:
         wait_control('uml-console', lambda n: 'debian@debian:' in n.get('text', ''), 480)
         field = wait_control('uml-command')
         if field.get('text'):
             raise RuntimeError('The terminal already has a draft. Run on an idle test session.')
+        configure_shortcuts()
         draft = shell_text('uname -m') if args.octal_commands else 'uname -m'
         stage(draft)
+        tap('terminal-key-Hide')
+        tap('terminal-return')
+        tap('terminal-pager')
+        for button in ('terminal-page-up', 'terminal-page-down', 'terminal-latest'):
+            wait_control(button, lambda n: n.get('enabled') == 'true')
+        tap('terminal-select')
+        # A short tap on the transcript must also restore the phone editor.
+        tap('uml-console')
+        wait_control('uml-command', lambda n: n.get('text') == draft and n.get('focused') == 'true')
+        tap('terminal-key-Hide')
+        tap('terminal-expand')
+        wait_control('uml-command', lambda n: n.get('text') == draft)
         tap('mobile-desktop')
         wait_control('uml-display')
         tap('mobile-settings')
@@ -124,10 +181,13 @@ def main():
         tap('uml-send')
         wait_control('uml-console', lambda n: re.search(r'^aarch64$', console_delta(previous, n.get('text', '')), re.M))
         progress = verify_progress_redraw()
+        continuous_lines = verify_continuous_output()
         tty_bytes = verify_terminal_input()
+        remove_test_shortcuts()
         report.write_text(json.dumps(dict(draft=draft, guest_stdout='aarch64',
                                           returned_from_desktop=True, settings_closed=True,
-                                          guest_tty_hex=tty_bytes, redrawn_line=progress), indent=2) + '\n')
+                                          continuous_lines=continuous_lines, guest_tty_hex=tty_bytes,
+                                          redrawn_line=progress), indent=2) + '\n')
         print(report)
     finally:
         shell('rm -f ' + temporary)

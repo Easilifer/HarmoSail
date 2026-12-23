@@ -22,11 +22,25 @@ MAX_SESSIONS = 8
 MAX_INPUT = 65536
 
 
+def dimensions(request):
+    if request['op'] == 'open' and 'rows' not in request and 'cols' not in request:
+        return 30, 160
+    rows = request.get('rows')
+    cols = request.get('cols')
+    if type(rows) is not int or type(cols) is not int or not (2 <= rows <= 200 and 2 <= cols <= 500):
+        raise ValueError('Invalid terminal size')
+    return rows, cols
+
+
+def set_size(fd, rows, cols):
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+
+
 class Session:
-    def __init__(self, ident):
+    def __init__(self, ident, rows, cols):
         self.id = ident
         master, slave = os.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 160, 0, 0))
+        set_size(slave, rows, cols)
         pid = os.fork()
         if pid == 0:
             try:
@@ -150,11 +164,12 @@ def main():
         if op == 'open':
             if ident in used_ids or len(sessions) >= MAX_SESSIONS:
                 raise ValueError('Terminal limit reached or ID already used')
-            session = Session(ident)
+            rows, cols = dimensions(value)
+            session = Session(ident, rows, cols)
             sessions[ident] = session
             used_ids.add(ident)
             selector.register(session.fd, selectors.EVENT_READ, session)
-            emit('opened', ident)
+            emit('opened', ident, rows=rows, cols=cols)
             return
         session = sessions.get(ident)
         if session is None or session.closing:
@@ -165,6 +180,10 @@ def main():
                 raise ValueError('Terminal input is full')
             session.pending.extend(data)
             emit('accepted', ident, seq=value.get('seq', 0))
+        elif op == 'resize':
+            rows, cols = dimensions(value)
+            set_size(session.fd, rows, cols)
+            emit('resized', ident, rows=rows, cols=cols)
         elif op == 'check':
             emit('status', ident, busy=session.busy())
         elif op == 'close':
