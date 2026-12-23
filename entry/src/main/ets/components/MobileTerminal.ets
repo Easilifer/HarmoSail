@@ -624,8 +624,9 @@ export struct MobileTerminal {
           }
         })
       Column() {
-        TerminalKeyboard({ shortcuts: this.shortcuts, pc: this.pc, reading: this.reading, paging: this.paging, live: this.live, modifiers: this.modifiers,
-          locked: this.locked, full: this.fullKeyboard(), symbols: this.symbols, compact: this.compact,
+        TerminalKeyboard({ shortcuts: this.shortcuts, keyboardWidth: this.keyboardWidth, pc: this.pc, reading: this.reading,
+          paging: this.paging, live: this.live, modifiers: this.modifiers, locked: this.locked,
+          full: this.fullKeyboard(), symbols: this.symbols, compact: this.compact,
           sideSize: this.dockRight() ? sideKeyHeight(this.sideHeight) : 0,
           disabled: this.blocked || !this.foreground, action: (name: string) => this.action(name) })
       }.width(this.dockRight() ? '50%' : '100%').flexShrink(0)

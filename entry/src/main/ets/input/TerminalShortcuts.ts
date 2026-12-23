@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 export const defaultShortcuts = 'Ctrl Ctrl+C Tab Left Up Down Right Enter';
 export const shortcutsPerRow = 8;
+export const shortcutWidth = 52;
 export const shortcutLimit = 2 * shortcutsPerRow;
 
 export const keyboardActions = ['Switch', 'Mode', 'Hide'];
@@ -47,8 +48,11 @@ export function placeShortcut(keys: string[], name: string, index: number): stri
   return next;
 }
 
-export function shortcutRows(keys: string[]): string[][] {
+export function shortcutRows(keys: string[], availableWidth: number = 0): string[][] {
   if (!keys.length) return [];
+  if (keys.length > shortcutsPerRow && availableWidth >= Math.min(keys.length, shortcutLimit) * shortcutWidth) {
+    return [keys.slice(0, shortcutLimit)];
+  }
   const first = keys.slice(0, shortcutsPerRow);
   return keys.length > shortcutsPerRow ? [first, keys.slice(shortcutsPerRow, shortcutLimit)] : [first];
 }

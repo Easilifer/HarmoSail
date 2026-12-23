@@ -3,8 +3,10 @@ import { vibrator } from '@kit.SensorServiceKit';
 import { TerminalKeyFace } from './TerminalKeyFace';
 import { AppPalette, makePalette } from '../theme/Appearance';
 import { keyboardRows, keyWeight, modifierBit, modifierShift, shiftedKey } from '../input/TerminalInput';
-import { defaultShortcuts, functionKeys, shortcutRows, shortcutList, shortcutLabel, shortcutsPerRow, keyHeight, keyFont } from '../input/TerminalShortcuts';
+import { defaultShortcuts, functionKeys, shortcutRows, shortcutList, shortcutLabel, shortcutsPerRow, shortcutWidth,
+  keyHeight, keyFont } from '../input/TerminalShortcuts';
 
+const keyboardGutter = 6;
 const arrows = ['Left', 'Up', 'Down', 'Right'];
 const repeating = ['Left', 'Right', 'Up', 'Down', 'Backspace', 'Del', 'PgUp', 'PgDn'];
 
@@ -31,6 +33,7 @@ export struct TerminalKeyboard {
   @Prop modifiers: number = 0;
   @Prop locked: number = 0;
   @Prop @Watch('cancelHold') disabled: boolean = false;
+  @Prop @Watch('cancelHold') keyboardWidth: number = 0;
   @Prop compact: boolean = false;
   @Prop sideSize: number = 0;
   action: (name: string) => void = () => {};
@@ -117,7 +120,7 @@ export struct TerminalKeyboard {
 
   @Builder
   keyButton(name: string, virtual: boolean) {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       TerminalKeyFace({ label: this.label(name), keyboardSwitch: name === 'Switch', virtual: virtual,
         locked: !!(modifierBit(name) & this.locked), selected: this.selected(name),
         font: this.fontFor(name, virtual),
@@ -155,7 +158,8 @@ export struct TerminalKeyboard {
       if (!virtual && names.length < shortcutsPerRow) {
         Blank().layoutWeight(shortcutsPerRow - names.length)
       }
-    }.width('100%').constraintSize({ maxWidth: virtual ? (this.full ? 900 : 560) : 52 * shortcutsPerRow })
+    }.width('100%').constraintSize({ maxWidth: virtual ? (this.full ? 900 : 560) :
+      shortcutWidth * Math.max(shortcutsPerRow, names.length) })
       .justifyContent(FlexAlign.Center)
   }
 
@@ -202,16 +206,21 @@ export struct TerminalKeyboard {
             .onClick(() => this.action('Show'))
         }.width('100%')
       } else {
-        ForEach(shortcutRows(shortcutList(this.shortcuts)), (row: string[]) => {
-          this.keyRow(row, false)
-        }, (row: string[]) => row.join(' '))
-        if (this.pc) {
-          ForEach(keyboardRows(this.symbols, this.full, shortcutList(this.shortcuts)), (row: string[]) => {
-            this.keyRow(row, true)
+        Column() {
+          ForEach(shortcutRows(shortcutList(this.shortcuts), this.keyboardWidth - 2 * keyboardGutter), (row: string[]) => {
+            this.keyRow(row, false)
           }, (row: string[]) => row.join(' '))
+        }.width('100%').padding({ left: keyboardGutter, right: keyboardGutter })
+          .backgroundColor('#66' + this.palette.selected.substring(1))
+        if (this.pc) {
+          Column() {
+            ForEach(keyboardRows(this.symbols, this.full, shortcutList(this.shortcuts)), (row: string[]) => {
+              this.keyRow(row, true)
+            }, (row: string[]) => row.join(' '))
+          }.width('100%').padding({ left: keyboardGutter, right: keyboardGutter })
         }
       }
-    }.width('100%').padding({ left: 6, right: 6 })
+    }.width('100%').padding({ left: this.reading ? keyboardGutter : 0, right: this.reading ? keyboardGutter : 0 })
       .backgroundColor(this.palette.background).enabled(!this.disabled || this.reading)
   }
 }
