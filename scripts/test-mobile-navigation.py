@@ -35,7 +35,10 @@ def main():
         while time.monotonic() < end:
             try:
                 if 'saved to' in shell(f'uitest dumpLayout -b {bundle} -p {temporary}'):
-                    node = controls(json.loads(shell('cat ' + temporary))).get(key)
+                    nodes = controls(json.loads(shell('cat ' + temporary)))
+                    if key == 'uml-console' and 'uml-prompt' in nodes:
+                        raise RuntimeError('Scrollback and active output still use separate text controls')
+                    node = nodes.get(key)
                     if node and matches(node):
                         return node
             except (ValueError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
@@ -82,14 +85,16 @@ def main():
         tap('uml-send')
         wait_control('uml-console', lambda n: 'ready-' + token in n.get('text', '').splitlines())
         stage(text)
-        for key in ('Tab', '←', '↑', '↓', '→'):
-            tap(key)
+        for index in range(5):
+            tap('uml-shortcut-' + str(index))
+        tap('terminal-key-Switch')
         tap('uml-control-keys')
-        tap('Ctrl+L')
+        tap('terminal-pc-l')
         tap('uml-interrupt')
+        tap('terminal-key-Switch')
         node = wait_control('uml-console', lambda n: 'done-' + token in n.get('text', '').splitlines())
         received = node['text'].split('ready-' + token + '\n')[-1].split('done-' + token)[0].strip()
-        if received != expected.hex(' '):
+        if ''.join(received.split()) != expected.hex():
             raise RuntimeError(f'Unexpected guest TTY bytes: {received!r}')
         return received
 
@@ -106,6 +111,19 @@ def main():
             raise RuntimeError('Overwritten progress is still visible in the terminal')
         return final
 
+    def verify_continuous_output():
+        # A terminal holds at most 200 live rows. A single selection surface
+        # must contain both the first line in scrollback and the latest output.
+        count = 216
+        token = secrets.token_hex(3)
+        expected = [f'{token}-{number:03d}' for number in range(1, count + 1)]
+        stage(shell_text(f"printf '{token}-%03d\\n' {{1..{count}}}"))
+        tap('uml-send')
+        node = wait_control('uml-console', lambda n: expected[-1] in n.get('text', '').splitlines())
+        if '\n'.join(expected) not in node['text']:
+            raise RuntimeError('Terminal output is discontinuous across scrollback and the live screen')
+        return count
+
     try:
         wait_control('uml-console', lambda n: 'debian@debian:' in n.get('text', ''), 480)
         field = wait_control('uml-command')
@@ -113,6 +131,14 @@ def main():
             raise RuntimeError('The terminal already has a draft. Run on an idle test session.')
         draft = shell_text('uname -m') if args.octal_commands else 'uname -m'
         stage(draft)
+        tap('terminal-key-Hide')
+        tap('terminal-return')
+        tap('terminal-pager')
+        for button in ('terminal-page-up', 'terminal-page-down', 'terminal-latest'):
+            wait_control(button, lambda n: n.get('enabled') == 'true')
+        tap('terminal-select')
+        tap('terminal-expand')
+        wait_control('uml-command', lambda n: n.get('text') == draft)
         tap('mobile-desktop')
         wait_control('uml-display')
         tap('mobile-settings')
@@ -124,10 +150,12 @@ def main():
         tap('uml-send')
         wait_control('uml-console', lambda n: re.search(r'^aarch64$', console_delta(previous, n.get('text', '')), re.M))
         progress = verify_progress_redraw()
+        continuous_lines = verify_continuous_output()
         tty_bytes = verify_terminal_input()
         report.write_text(json.dumps(dict(draft=draft, guest_stdout='aarch64',
                                           returned_from_desktop=True, settings_closed=True,
-                                          guest_tty_hex=tty_bytes, redrawn_line=progress), indent=2) + '\n')
+                                          continuous_lines=continuous_lines, guest_tty_hex=tty_bytes,
+                                          redrawn_line=progress), indent=2) + '\n')
         print(report)
     finally:
         shell('rm -f ' + temporary)

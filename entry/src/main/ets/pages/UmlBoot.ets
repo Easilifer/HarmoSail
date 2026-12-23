@@ -4,7 +4,7 @@ import { AppearanceSettings } from '../components/AppearanceSettings';
 import { AppPalette, makePalette } from '../theme/Appearance';
 import { TerminalSessions, TerminalSession, DesktopState, LinuxInfo, SshState } from '../input/TerminalSessions';
 import { SettingsAbout } from '../components/SettingsAbout';
-import { TerminalLine, splitTerminalLine } from '../input/TerminalLine';
+import { MobileTerminal } from '../components/MobileTerminal';
 import { DesktopSurface } from '../components/DesktopSurface';
 import { DesktopTrackpad } from '../input/DesktopTrackpad';
 import { isBundledDesktop, hasBundledDesktop, prepareBundledDesktop } from '../storage/DesktopStarter';
@@ -12,7 +12,7 @@ import { SessionHeader, sessionHeaderHeight } from '../components/SessionHeader'
 import { DesktopIme } from '../input/DesktopIme';
 import { shortcutChord, shortcutNames } from '../input/DesktopKeyboard';
 import { keyboardUsage } from '../input/Keyboard';
-import guest, { GraphicsHolder, SessionStatistics, TerminalRun } from 'libharmosail.so';
+import guest, { GraphicsHolder, SessionStatistics } from 'libharmosail.so';
 import { fileIo, statfs } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
@@ -44,6 +44,8 @@ PersistentStorage.persistProp<number>('umlBootMemory', 0);
 PersistentStorage.persistProp<number>('umlBootCpus', 0);
 PersistentStorage.persistProp<number>('umlRootCapacity', 0);
 PersistentStorage.persistProp<boolean>('desktopMouseMode', false);
+PersistentStorage.persistProp<number>('terminalFontSize', 14);
+PersistentStorage.persistProp<boolean>('terminalSwipePages', true);
 
 interface TerminalListItem {
   id: string;
@@ -138,9 +140,7 @@ struct UmlBoot {
     const session = this.sessions.sessions.find((item: TerminalSession) => item.id === this.terminalPipId);
     if (!session) { this.terminalPipRequested = false; return; }
     this.terminalPipName = session.name + (session.exited ? ' · 已退出' : '');
-    this.terminalPipText = (session.line.history.map((run: TerminalRun) => run.text).join('') +
-      (session.line.hasHistory ? '\n' : '') + session.line.line.map((run: TerminalRun) => run.text).join(''))
-      .split('\n').slice(-24).join('\n');
+    this.terminalPipText = session.transcript().split('\n').slice(-24).join('\n');
   }
 
   @State linuxInfo: LinuxInfo | undefined = undefined;
@@ -190,8 +190,6 @@ struct UmlBoot {
     guest.terminalSendMouse(dx, dy, buttons | this.mouseButtons, wheel, 0);
   });
   @State shellVisible: boolean = false;
-  @State shellOutput: TerminalLine = splitTerminalLine([]);
-  @State editingLine: boolean = false;
   @State starterError: string = '';
   @State desktopKeyboard: boolean = false;
   @State shortcutList: boolean = false;
@@ -263,39 +261,30 @@ struct UmlBoot {
   private contactIds: number[] = new Array<number>(10).fill(-1);
   private timer: number = -1;
   private decoder: util.TextDecoder = util.TextDecoder.create('UTF-8');
-  private renderShell: (chunk: string) => TerminalRun[] = guest.terminalCreateStyledScreen();
   private pendingControl: string = '';
   private scroller: Scroller = new Scroller();
   private followTerminal: boolean = true;
   private readingOffset: number = 0;
-  // At the tail the prompt clears the dock. Older output can scroll behind it
-  // and into the gesture area; keyboard or fold changes remeasure both layers.
-  @State private terminalDockHeight: number = 0;
-  @State private terminalViewportHeight: number = 0;
-  @State private terminalSafeHeight: number = 0;
+  @State private terminalRevision: number = 0;
+  @State private terminalBack: number = 0;
+  private serialSession: TerminalSession = new TerminalSession('', (text: string) => guest.terminalSend(text));
+
+  private serialOutput(text: string): void {
+    this.serialSession.render(text);
+    this.terminalRevision = this.serialSession.revision;
+  }
 
   private updateTerminals(): void {
     this.updateTerminalPip();
     const selected = this.sessions.active();
-    if (this.currentTerminal !== this.sessions.activeId) {
-      const previous = this.sessions.sessions.find((item: TerminalSession) => item.id === this.currentTerminal);
-      if (previous) {
-        previous.draft = this.command;
-        previous.following = this.followTerminal;
-        previous.offset = this.readingOffset;
-      }
-      this.command = selected?.draft ?? '';
-      this.followTerminal = selected?.following ?? true;
-      this.readingOffset = selected?.offset ?? 0;
-      this.currentTerminal = this.sessions.activeId;
-    }
+    this.currentTerminal = this.sessions.activeId;
     if (!this.terminalsReady && this.sessions.ready && this.settings &&
       (this.settingsPage === 'storage' || this.settingsPage === 'performance')) this.sessions.requestSystemInfo();
     this.terminalsReady = this.sessions.ready;
     this.shellVisible = this.sessions.ready;
     this.terminalName = selected?.name ?? '无终端';
     this.terminalExited = selected?.exited ?? true;
-    this.shellOutput = selected?.line ?? splitTerminalLine([]);
+    this.terminalRevision = selected?.revision ?? 0;
     this.terminalItems = this.sessions.sessions.map((item: TerminalSession): TerminalListItem => {
       return { id: item.id, name: item.name, exited: item.exited, unread: item.unread };
     });
@@ -452,6 +441,15 @@ struct UmlBoot {
 
   onPageShow(): void {
     this.pageVisible = true;
+  }
+
+  onBackPress(): boolean {
+    if (!this.mobileDesktop || !this.active || !this.shellVisible || this.showDisplay ||
+        this.settings || this.terminalDrawer || this.terminalExited || this.sleeping || this.spacePaused) return false;
+    const input = (this.sessions.active() ?? this.serialSession).input;
+    if (input.reading && !input.paging) return false;
+    this.terminalBack++;
+    return true;
   }
 
   onPageHide(): void {
@@ -851,7 +849,7 @@ struct UmlBoot {
       const query = '\x1b[6n';
       const chunk = this.decoder.decodeToString(bytes, { stream: this.active });
       const screenActive = this.mobileDesktop && this.shellVisible;
-      if (screenActive) this.shellOutput = splitTerminalLine(this.renderShell(chunk));
+      if (screenActive) this.serialOutput(chunk);
       let text = this.pendingControl + chunk;
       this.pendingControl = '';
       const suffix = text.match(/\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*(?:\x1b)?)?$/);
@@ -876,10 +874,10 @@ struct UmlBoot {
             }
             this.shellVisible = true;
             const initial = this.output.slice(prompt.index).trimStart().replace(/\n/g, '\r\n');
-            this.shellOutput = splitTerminalLine(this.renderShell(initial));
+            this.serialOutput(initial);
           }
         } else if (this.mobileDesktop && !screenActive) {
-          this.shellOutput = splitTerminalLine(this.renderShell(visible.replace(/\n/g, '\r\n')));
+          this.serialOutput(visible.replace(/\n/g, '\r\n'));
         }
         // ash requests its prompt width. A getty can already have handed the
         // TTY to Bash when the UI reads its earlier terminal-size probes.
@@ -889,7 +887,7 @@ struct UmlBoot {
         }
       }
       if (!screenActive && this.mobileDesktop && this.shellVisible && this.pendingControl)
-        this.shellOutput = splitTerminalLine(this.renderShell(this.pendingControl));
+        this.serialOutput(this.pendingControl);
     }
     this.status = this.active ? (this.sessions.started && !this.sessions.ready ? '准备终端' : '运行中') : '已退出';
     if (!this.active && this.timer >= 0) {
@@ -1104,7 +1102,7 @@ struct UmlBoot {
   @Builder
   menuHome() {
     this.sectionTitle('App 设置')
-    this.menuRow('外观设置', '模式与配色', 'appearance')
+    this.menuRow('外观设置', '终端字号、滑动与配色', 'appearance')
     this.sectionTitle('运行与交互')
     this.menuRow('后台运行', '系统小窗、窗口化与后台指引', 'background')
     this.menuRow('终端', '输入、快捷键与历史输出', 'terminal')
@@ -1327,16 +1325,6 @@ struct UmlBoot {
   }
 
   @Builder
-  terminalSpans(history: boolean) {
-    ForEach(history ? this.shellOutput.history : this.shellOutput.line, (run: TerminalRun) => {
-      Span(run.text)
-        .fontColor(run.foreground < 0 ? this.palette.foreground : (0xff000000 + run.foreground))
-        .fontWeight(run.bold ? FontWeight.Bold : FontWeight.Normal)
-        .textBackgroundStyle({ color: run.background < 0 ? Color.Transparent : (0xff000000 + run.background) })
-    }, (run: TerminalRun, index: number) => index.toString() + JSON.stringify(run))
-  }
-
-  @Builder
   terminalScreen() {
     if (this.terminalsReady && !this.currentTerminal) {
       Column({ space: 14 }) {
@@ -1356,106 +1344,22 @@ struct UmlBoot {
       }.layoutWeight(1).width('100%').justifyContent(FlexAlign.Center).backgroundColor(this.palette.canvas)
     } else {
       Scroll(this.scroller) {
-        Column() {
-          if (this.mobileDesktop && this.active && this.shellVisible) {
-            Text() {
-              this.terminalSpans(true)
-            }.id('uml-console').fontFamily('monospace').fontSize(14).lineHeight(21)
-              .width('100%').fontColor(this.palette.foreground).copyOption(CopyOptions.LocalDevice)
-              .height(this.shellOutput.hasHistory ? undefined : 0)
-            Row() {
-              Text() {
-                this.terminalSpans(false)
-              }.id('uml-prompt').fontFamily('monospace').fontSize(14).lineHeight(21)
-                .fontColor(this.palette.foreground).constraintSize({ maxWidth: '75%' }).copyOption(CopyOptions.LocalDevice)
-              Stack({ alignContent: Alignment.TopStart }) {
-                TextArea({ text: this.command }).id('uml-command')
-                  .width('100%').constraintSize({ minHeight: 21 }).maxLines(5)
-                  .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
-                  .fontFamily('monospace').fontSize(14).lineHeight(21)
-                  .fontColor(this.palette.foreground).caretColor(this.palette.accent).accessibilityText('终端输入')
-                  .enterKeyType(EnterKeyType.Go).enabled(!this.sleeping && !this.terminalExited)
-                  .onEditChange((editing: boolean) => { this.editingLine = editing; })
-                  .onChange((text: string) => { this.command = text; })
-                  .onSubmit((_key: EnterKeyType, event: SubmitEvent) => {
-                    event.keepEditableState();
-                    this.submit();
-                  })
-                if (!this.command && !this.editingLine && !this.sleeping) {
-                  Rect().width(7).height(15).margin({ top: 3 }).fill(this.palette.accent)
-                    .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-                }
-              }.layoutWeight(1)
-            }.width('100%').alignItems(VerticalAlign.Top)
-          } else {
-            Text(this.output).id('uml-console').fontFamily('monospace').fontSize(14).lineHeight(21)
-              .width('100%').fontColor(this.palette.foreground).copyOption(CopyOptions.LocalDevice)
-          }
-        }.width('100%').padding({ bottom: this.mobileDesktop ?
-          this.terminalDockHeight + Math.max(0, this.terminalViewportHeight - this.terminalSafeHeight) : 0 })
+        Text(this.output).id('uml-console').fontFamily('monospace').fontSize(14).lineHeight(21)
+          .width('100%').fontColor(this.palette.foreground).copyOption(CopyOptions.LocalDevice)
           .onSizeChange(() => this.layoutTerminal())
       }.id('uml-scrollback').layoutWeight(1).width('100%').backgroundColor(this.palette.canvas)
-        .onClick(() => {
-          if (this.mobileDesktop && this.shellVisible && this.active && !this.sleeping &&
-              this.followTerminal && !this.editingLine) this.focusVisibleControl('uml-command');
-        })
-        .onSizeChange((_old: SizeOptions, next: SizeOptions) => {
-          this.terminalViewportHeight = Number(next.height);
-          this.layoutTerminal();
-        })
-        .onWillScroll((_x: number, dy: number, _state: ScrollState, source: ScrollSource) => {
-          if (dy < 0 && source !== ScrollSource.SCROLLER && source !== ScrollSource.SCROLLER_ANIMATION) {
+        .onWillScroll((_left: number, vertical: number, _state: ScrollState, source: ScrollSource) => {
+          if (vertical < 0 && source !== ScrollSource.SCROLLER && source !== ScrollSource.SCROLLER_ANIMATION)
             this.followTerminal = false;
-          }
         })
-        .onDidScroll((_x: number, dy: number) => {
+        .onDidScroll((_left: number, vertical: number) => {
           if (!this.followTerminal) {
             this.readingOffset = this.scroller.currentOffset().yOffset;
-            if (dy > 0 && this.scroller.isAtEnd()) this.followTerminal = true;
+            if (vertical > 0 && this.scroller.isAtEnd()) this.followTerminal = true;
           }
         })
         .padding({ left: 16, right: 12, top: 14, bottom: 8 }).align(Alignment.TopStart)
     }
-  }
-
-  @Builder
-  terminalKeyFace(label: string) {
-    Text(label).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.palette.secondary)
-      .width('100%').height(26).textAlign(TextAlign.Center).backgroundColor(this.palette.surface).borderRadius(6)
-  }
-
-  @Builder
-  terminalKey(label: string, id: string, action: () => void) {
-    Button({ type: ButtonType.Normal }) {
-      this.terminalKeyFace(label)
-    }.id(id).height(34).layoutWeight(1).constraintSize({ maxWidth: 52 })
-      .padding({ left: 2, right: 2 }).backgroundColor(Color.Transparent)
-      .focusOnTouch(false).accessibilityText(label === '↵' ? '回车' : label).onClick(action)
-  }
-
-  @Builder
-  terminalShortcuts() {
-    Row() {
-      Button({ type: ButtonType.Normal }) {
-        this.terminalKeyFace('Ctrl')
-      }.id('uml-control-keys').height(34).layoutWeight(1).constraintSize({ maxWidth: 52 })
-        .padding({ left: 2, right: 2 }).backgroundColor(Color.Transparent).focusOnTouch(false).bindMenu([
-          { value: 'Ctrl+A', action: () => this.submit('\x01') },
-          { value: 'Ctrl+D', action: () => this.submit('\x04') },
-          { value: 'Ctrl+E', action: () => this.submit('\x05') },
-          { value: 'Ctrl+L', action: () => this.submit('\x0c') },
-          { value: 'Ctrl+Z', action: () => this.submit('\x1a') },
-          { value: 'Esc', action: () => this.submit('\x1b') }
-        ])
-      this.terminalKey('Ctrl+C', 'uml-interrupt', () => this.submit('\x03', true))
-      ForEach(['Tab', '←', '↑', '↓', '→'], (key: string, index: number) => {
-        this.terminalKey(key, 'uml-shortcut-' + index, () => {
-          this.submit(['\t', '\x1b[D', '\x1b[A', '\x1b[B', '\x1b[C'][index]);
-        })
-      })
-      this.terminalKey('↵', 'uml-send', () => this.submit())
-    }.width('100%').justifyContent(FlexAlign.Center).padding({ left: 6, right: 6 })
-      .enabled(this.active && this.shellVisible && !this.sleeping)
   }
 
   @Builder
@@ -1621,18 +1525,14 @@ struct UmlBoot {
             })
         }.width('100%').layoutWeight(1)
       } else {
-        if (this.mobileDesktop) {
-          Stack({ alignContent: Alignment.Bottom }) {
+        if (this.mobileDesktop && this.active && this.shellVisible && (!this.terminalsReady || this.currentTerminal)) {
+          ForEach([this.currentTerminal], (id: string) => {
             Column() {
-              this.terminalScreen()
-            }.width('100%').height(LayoutPolicy.matchParent)
-              .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
-            Column() {
-              if (this.useNative && this.shellVisible && this.active && !this.terminalExited) { this.terminalShortcuts() }
-            }.width('100%').backgroundColor(this.palette.overlay)
-              .onSizeChange((_old: SizeOptions, next: SizeOptions) => { this.terminalDockHeight = Number(next.height); })
-          }.layoutWeight(1).width('100%')
-            .onSizeChange((_old: SizeOptions, next: SizeOptions) => { this.terminalSafeHeight = Number(next.height); })
+              MobileTerminal({ session: this.sessions.active() ?? this.serialSession, sessions: this.sessions,
+                revision: this.terminalRevision, backCount: this.terminalBack,
+                blocked: this.terminalExited || this.sleeping || this.spacePaused || this.settings || this.terminalDrawer })
+            }.width('100%').layoutWeight(1)
+          }, (id: string) => id || 'serial')
         } else {
           this.terminalScreen()
         }
