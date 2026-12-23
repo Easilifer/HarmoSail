@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { TerminalPictureInPicture } from '../components/TerminalPictureInPicture';
+import { SettingsButtonGroup } from '../components/SettingsButtonGroup';
 import { ShortcutSettings } from '../components/ShortcutSettings';
 import { defaultShortcuts } from '../input/TerminalShortcuts';
 import { AppearanceSettings } from '../components/AppearanceSettings';
@@ -39,6 +40,9 @@ function sendKey(palette: AppPalette) {
   .height(44).borderRadius(10).padding({ left: 16, right: 16 })
   .fontSize(15).fontWeight(FontWeight.Bold).fontColor(palette.onAccent).backgroundColor(palette.accent)
 }
+
+const memoryOptions = [0, 512, 1024, 1536, 2048];
+const diskOptions = [2048, 4096, 8192];
 
 let checkpoint: Promise<string> | undefined = undefined;
 PersistentStorage.persistProp<string>('umlBootDisk', '');
@@ -1170,13 +1174,9 @@ struct UmlBoot {
       this.sectionTitle('显示')
       this.menuText('分辨率跟随屏幕，文字与控件使用高分屏缩放。')
       Text('当前输出 · ' + (this.currentResolution || '等待桌面启动')).id('desktop-resolution').fontSize(13).fontColor(this.palette.secondary)
-      this.sectionTitle('输入模式')
-      Row({ space: 8 }) {
-        Button('触摸').id('settings-touch').sessionKey(this.palette).backgroundColor(this.mouseMode ? this.palette.raised : this.palette.selected)
-          .onClick(() => this.setMouseMode(false))
-        Button('鼠标').id('settings-mouse').sessionKey(this.palette).backgroundColor(this.mouseMode ? this.palette.selected : this.palette.raised)
-          .onClick(() => this.setMouseMode(true))
-      }
+      SettingsButtonGroup({ title: '输入模式', idPrefix: 'settings-', labels: ['触摸', '鼠标'],
+        ids: ['touch', 'mouse'], current: this.mouseMode ? 1 : 0, optionCount: 2,
+        choose: (index: number) => this.setMouseMode(index === 1) })
       this.menuText('触摸模式直接点击目标。鼠标模式滑动移动指针，轻点左键，长按右键；连点两次并按住可拖动，双指上下滑动可滚动。')
       this.sectionTitle('键盘')
       this.menuText('点击桌面顶部键盘按钮，使用鸿蒙键盘向当前桌面应用输入。快捷栏提供 Esc、Tab、方向键与常用组合键。')
@@ -1224,41 +1224,23 @@ struct UmlBoot {
     } else if (this.settingsPage === 'performance') {
       this.sectionTitle('用户态执行引擎')
       this.menuText('Kernarium · 完整 ARM64 执行器')
-      this.sectionTitle('CPU')
-      Row({ space: 6 }) {
-        ForEach([0, 1, 2], (value: number) => {
-          if (value <= this.cpuLimit) {
-            Button(value === 0 ? '默认' : value + ' 核').id('resource-cpu-' + value).sessionKey(this.palette)
-              .layoutWeight(1).backgroundColor(this.nextCpus === value ? this.palette.selected : this.palette.raised)
-              .accessibilitySelected(this.nextCpus === value).onClick(() => { this.nextCpus = value; })
-          }
-        })
-      }.width('100%')
+      SettingsButtonGroup({ title: 'CPU', idPrefix: 'resource-cpu-', labels: ['默认', '1 核', '2 核'],
+        current: this.nextCpus, optionCount: Math.min(3, this.cpuLimit + 1),
+        choose: (index: number) => { this.nextCpus = index; } })
       this.menuText('当前 · ' + (this.linuxInfo?.cpus ?? '—') + ' 个 CPU')
-      this.sectionTitle('内存')
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-        ForEach([0, 512, 1024, 1536, 2048], (value: number) => {
-          if (value <= this.memoryLimit) {
-            Button(value === 0 ? '默认' : (value / 1024) + ' GiB').id('resource-memory-' + value).sessionKey(this.palette)
-              .backgroundColor(this.nextMemory === value ? this.palette.selected : this.palette.raised)
-              .accessibilitySelected(this.nextMemory === value).onClick(() => { this.nextMemory = value; })
-          }
-        })
-      }.width('100%')
+      SettingsButtonGroup({ title: '内存 (GiB)', idPrefix: 'resource-memory-', labels: ['默认', '0.5', '1', '1.5', '2'],
+        ids: memoryOptions.map((value: number) => value.toString()), current: memoryOptions.indexOf(this.nextMemory),
+        optionCount: memoryOptions.filter((value: number) => value <= this.memoryLimit).length,
+        choose: (index: number) => { this.nextMemory = memoryOptions[index]; } })
       this.menuText('已用 ' + this.sizeLabel(this.linuxInfo?.memoryUsedBytes) + ' / ' + this.sizeLabel(this.linuxInfo?.memoryBytes))
       this.sectionTitle('存储')
       this.menuText('系统镜像 · ' + this.sizeLabel(this.diskBytes))
       this.menuText('可写空间 · 已用 ' + this.sizeLabel(this.linuxInfo?.usedBytes) + ' / ' + this.sizeLabel(this.linuxInfo?.totalBytes))
       this.menuText('手机可用 · ' + this.sizeLabel(this.hostFreeBytes))
-      Row({ space: 6 }) {
-        ForEach([2048, 4096, 8192], (value: number) => {
-          Button((value / 1024) + ' GiB').id('resource-disk-' + value).sessionKey(this.palette).layoutWeight(1)
-            .enabled(value * 1048576 >= (this.linuxInfo?.totalBytes ?? 0))
-            .backgroundColor((this.rootCapacity || 2048) === value ? this.palette.selected : this.palette.raised)
-            .accessibilitySelected((this.rootCapacity || 2048) === value)
-            .onClick(() => { this.rootCapacity = value; })
-        })
-      }.width('100%')
+      SettingsButtonGroup({ title: '容量 (GiB)', idPrefix: 'resource-disk-', labels: ['2', '4', '8'],
+        ids: diskOptions.map((value: number) => value.toString()), current: diskOptions.indexOf(this.rootCapacity || 2048),
+        firstEnabled: diskOptions.filter((value: number) => value * 1048576 < (this.linuxInfo?.totalBytes ?? 0)).length,
+        choose: (index: number) => { this.rootCapacity = diskOptions[index]; } })
       this.menuText('资源选择在下次启动 Linux 时生效。可写空间只扩容，不缩小；实际手机占用随写入增加。')
       Button('刷新用量').id('resource-refresh').sessionKey(this.palette).onClick(() => this.openMenuPage('performance'))
       Button(this.showStatistics ? '隐藏运行统计' : '显示运行统计').id('settings-statistics').sessionKey(this.palette)
