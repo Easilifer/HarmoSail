@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { vibrator } from '@kit.SensorServiceKit';
+import { TerminalKeyFace } from './TerminalKeyFace';
 import { AppPalette, makePalette } from '../theme/Appearance';
-import { keyboardRows, modifierBit, modifierShift, shiftedKey } from '../input/TerminalInput';
+import { keyboardRows, keyWeight, modifierBit, modifierShift, shiftedKey } from '../input/TerminalInput';
+import { defaultShortcuts, functionKeys, shortcutRows, shortcutList, shortcutLabel, shortcutsPerRow, keyHeight, keyFont } from '../input/TerminalShortcuts';
 
 const arrows = ['Left', 'Up', 'Down', 'Right'];
-const arrowLabels = ['←', '↑', '↓', '→'];
 const repeating = ['Left', 'Right', 'Up', 'Down', 'Backspace', 'Del', 'PgUp', 'PgDn'];
 
 function keyId(name: string): string {
@@ -18,11 +20,13 @@ function keyId(name: string): string {
 @Component
 export struct TerminalKeyboard {
   @StorageLink('appPalette') palette: AppPalette = makePalette('blue', true);
+  @StorageLink('terminalKeySize') keySize: number = 1;
+  @Prop @Watch('cancelHold') shortcuts: string = defaultShortcuts;
   @Prop @Watch('cancelHold') pc: boolean = false;
   @Prop @Watch('cancelHold') reading: boolean = false;
   @Prop @Watch('cancelHold') paging: boolean = false;
   @Prop @Watch('cancelHold') live: boolean = false;
-  @Prop fn: boolean = false;
+  @Prop @Watch('cancelHold') full: boolean = false;
   @Prop symbols: boolean = false;
   @Prop modifiers: number = 0;
   @Prop locked: number = 0;
@@ -30,6 +34,7 @@ export struct TerminalKeyboard {
   @Prop compact: boolean = false;
   @Prop sideSize: number = 0;
   action: (name: string) => void = () => {};
+  private softSupported?: boolean;
   private delay: number = -1;
   private repeat: number = -1;
   private repeated: string = '';
@@ -45,6 +50,18 @@ export struct TerminalKeyboard {
     this.repeat = -1;
   }
 
+  private feedback(): void {
+    try {
+      const effect = vibrator.HapticFeedback.EFFECT_SOFT;
+      if (this.softSupported === undefined) this.softSupported = vibrator.isSupportEffectSync(effect);
+      const pulse: vibrator.VibrateEffect = this.softSupported ?
+        { type: 'preset', effectId: effect, count: 1 } : { type: 'time', duration: 8 };
+      vibrator.startVibration(pulse, { usage: 'touch' }).catch(() => {});
+    } catch (_) {
+      // Devices without a vibrator must still accept the key.
+    }
+  }
+
   private hold(name: string, event: TouchEvent): void {
     if (!repeating.includes(name)) return;
     if (event.type === TouchType.Down && !this.disabled && (!this.reading || this.paging)) {
@@ -53,6 +70,7 @@ export struct TerminalKeyboard {
       this.delay = setTimeout(() => {
         if (this.disabled || (this.reading && !this.paging)) return;
         this.repeated = name;
+        this.feedback();
         this.repeat = setInterval(() => this.action(name), this.paging ? 320 : 90);
         this.action(name);
       }, 420);
@@ -63,84 +81,82 @@ export struct TerminalKeyboard {
 
   private tap(name: string): void {
     this.cancelHold();
-    if (this.repeated !== name && !this.disabled && (!this.reading || this.paging)) this.action(name);
+    if (this.repeated !== name && !this.disabled && (!this.reading || this.paging)) {
+      this.feedback();
+      this.action(name);
+    }
     this.repeated = '';
   }
 
   private selected(name: string): boolean {
-    return (this.modifiers & modifierBit(name)) !== 0 || (name === 'Fn' && this.fn);
-  }
-
-  private keyBackground(name: string, pcRow: number): string {
-    if ((modifierBit(name) & this.locked) || (pcRow >= 0 && name === 'Enter')) return this.palette.accent;
-    if (this.selected(name) || name === 'Switch' || (name === 'Mode' && this.live)) return this.palette.selected;
-    return pcRow > 0 && (name.length === 1 || name === 'Space') ? this.palette.raised : this.palette.surface;
-  }
-
-  private foreground(name: string, pcRow: number): string {
-    if ((modifierBit(name) & this.locked) || (pcRow >= 0 && name === 'Enter')) return this.palette.onAccent;
-    if (this.selected(name) || name === 'Switch' || (name === 'Mode' && this.live)) return this.palette.selectedText;
-    if (name === 'Esc') return this.palette.warning;
-    return name === 'Hide' || name === 'Fn' ? this.palette.accent : this.palette.foreground;
+    return (this.modifiers & modifierBit(name)) !== 0 ||
+      (name === 'Switch' && this.pc) || (name === 'Mode' && this.live);
   }
 
   private label(name: string): string {
-    if (arrows.includes(name)) return arrowLabels[arrows.indexOf(name)];
-    if (name === 'Switch') return this.pc ? '手机' : '电脑';
-    if (name === 'Hide') return '收起';
+    if (name === 'Switch') return this.pc ? '系统' : '虚拟';
     if (name === 'Mode') return this.live ? '实时' : '行输入';
-    if (name === 'Backspace') return '⌫';
     if (name === 'Space') return '空格';
-    if (name === 'Enter') return '↵';
     if (name.length === 1 && (this.modifiers & modifierShift)) return shiftedKey(name);
-    return name;
+    return shortcutLabel(name);
   }
 
-  private weight(name: string): number {
-    if (name === 'Space') return 3.2;
-    if (name === 'Enter' || name === 'Backspace' || name === 'Ctrl+C') return 1.4;
-    if (name === 'Mode' || name === 'Switch' || name === 'Hide') return 1.34;
-    if (modifierBit(name)) return 1.12;
-    return 1;
+  private fontFor(name: string, virtual: boolean): number {
+    const base = keyFont(this.keySize);
+    if (!virtual) return base;
+    if (!this.full) return base + (name.length === 1 ? 4 : 1);
+    if (name === 'Esc' || name === 'Del' || functionKeys.includes(name)) return base - 1;
+    return name.length === 1 ? base + 3 : base;
+  }
+
+  private buttonHeight(): number {
+    const height = keyHeight(this.keySize);
+    if (this.sideSize) return Math.min(height, this.sideSize);
+    return this.compact && this.pc ? height - 6 : height;
   }
 
   @Builder
-  keyButton(name: string, pcRow: number = -1) {
+  keyButton(name: string, virtual: boolean) {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 2 }) {
-        if (modifierBit(name) & this.locked) {
-          SymbolGlyph($r('sys.symbol.lock_fill')).fontSize(12).fontColor([this.palette.onAccent])
-        } else if (name === 'Switch') {
-          SymbolGlyph($r('sys.symbol.keyboard')).fontSize(15).fontColor([this.palette.selectedText])
-        } else if (name === 'Hide') {
-          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([this.palette.accent])
-        }
-        Text(this.label(name)).fontFamily('sans-serif').fontWeight(FontWeight.Medium)
-          .fontSize(name === 'Enter' || arrows.includes(name) || name === 'Backspace' ? 18 :
-            (pcRow > 0 && name.length === 1 ? 17 : 13))
-          .fontColor(this.foreground(name, pcRow)).maxLines(1).minFontSize(10).maxFontSize(
-            name === 'Enter' || arrows.includes(name) || name === 'Backspace' ? 18 :
-              (pcRow > 0 && name.length === 1 ? 17 : 13))
-        if (modifierBit(name) & this.modifiers & ~this.locked) {
-          Circle().width(5).height(5).fill(this.palette.accent)
-        }
-      }.justifyContent(FlexAlign.Center)
-    }.id(pcRow < 0 ? keyId(name) : 'terminal-pc-' + name)
-      .accessibilityText(this.label(name) + ((modifierBit(name) & this.locked) ? '已锁定' : ''))
-      .accessibilitySelected(this.selected(name)).focusOnTouch(false).padding(0)
-      .height(this.sideSize || (this.compact ? (pcRow < 1 ? 28 : 31) : (pcRow === 0 ? 34 : (pcRow < 0 ? 37 : 40))))
-      .layoutWeight(this.weight(name)).backgroundColor(this.keyBackground(name, pcRow))
-      .border({ width: this.selected(name) ? 1 : 0, color: this.palette.accent, radius: 8 })
+      TerminalKeyFace({ label: this.label(name), keyboardSwitch: name === 'Switch', virtual: virtual,
+        locked: !!(modifierBit(name) & this.locked), selected: this.selected(name),
+        font: this.fontFor(name, virtual),
+        faceHeight: this.buttonHeight() - (this.sideSize ? 4 : 8) })
+    }.id(virtual ? 'terminal-pc-' + name : keyId(name))
+      .accessibilityText((name === 'Switch' ? '切换到' + this.label(name) + '键盘' :
+        name === 'Enter' ? '回车' : this.label(name)) + ((modifierBit(name) & this.locked) ? '已锁定' : ''))
+      .accessibilitySelected(this.selected(name)).focusOnTouch(false)
+      .padding({ left: 2, right: 2 }).backgroundColor(Color.Transparent)
+      .height(this.buttonHeight()).layoutWeight(keyWeight(name, virtual && this.full))
       .onTouch((event: TouchEvent) => this.hold(name, event)).onClick(() => this.tap(name))
   }
 
   @Builder
-  keyRow(names: string[], pcRow: number) {
-    Row({ space: 4 }) {
+  controlMenu() {
+    Menu() {
+      ForEach(['Ctrl+A', 'Ctrl+D', 'Ctrl+E', 'Ctrl+L', 'Ctrl+Z', 'Esc'], (key: string) => {
+        MenuItem({ content: key }).onClick(() => this.action(key))
+      }, (key: string) => key)
+    }
+  }
+
+  @Builder
+  keyRow(names: string[], virtual: boolean) {
+    Row() {
       ForEach(names, (name: string) => {
-        this.keyButton(name, pcRow)
+        if (name === 'Ctrl') {
+          Row() {
+            this.keyButton(name, virtual)
+          }.layoutWeight(keyWeight(name, virtual && this.full)).bindContextMenu(this.controlMenu, ResponseType.LongPress)
+        } else {
+          this.keyButton(name, virtual)
+        }
       }, (name: string) => name)
-    }.width('100%').padding({ left: pcRow === 3 ? '5%' : 0, right: pcRow === 3 ? '5%' : 0 })
+      if (!virtual && names.length < shortcutsPerRow) {
+        Blank().layoutWeight(shortcutsPerRow - names.length)
+      }
+    }.width('100%').constraintSize({ maxWidth: virtual ? (this.full ? 900 : 560) : 52 * shortcutsPerRow })
+      .justifyContent(FlexAlign.Center)
   }
 
   @Builder
@@ -156,7 +172,7 @@ export struct TerminalKeyboard {
   }
 
   build() {
-    Column({ space: this.compact ? 3 : 6 }) {
+    Column() {
       if (this.reading && this.paging) {
         Row({ space: 5 }) {
           this.browseButton('Select', '选字', 'terminal-select')
@@ -186,16 +202,16 @@ export struct TerminalKeyboard {
             .onClick(() => this.action('Show'))
         }.width('100%')
       } else {
-        this.keyRow(['Esc', 'Ctrl', 'Alt', 'Shift', 'Tab', 'Switch', 'Hide'], -1)
-        this.keyRow(['Ctrl+C', 'Left', 'Up', 'Down', 'Right', 'Enter', 'Mode'], -1)
+        ForEach(shortcutRows(shortcutList(this.shortcuts)), (row: string[]) => {
+          this.keyRow(row, false)
+        }, (row: string[]) => row.join(' '))
         if (this.pc) {
-          Divider().color(this.palette.border)
-          ForEach(keyboardRows(this.symbols, this.fn), (keys: string[], row: number) => {
-            this.keyRow(keys, row)
-          }, (keys: string[], row: number) => row.toString() + keys.join(' '))
+          ForEach(keyboardRows(this.symbols, this.full, shortcutList(this.shortcuts)), (row: string[]) => {
+            this.keyRow(row, true)
+          }, (row: string[]) => row.join(' '))
         }
       }
-    }.width('100%').padding({ left: 6, right: 6, top: this.compact ? 3 : 6, bottom: this.compact ? 3 : 6 })
+    }.width('100%').padding({ left: 6, right: 6 })
       .backgroundColor(this.palette.background).enabled(!this.disabled || this.reading)
   }
 }

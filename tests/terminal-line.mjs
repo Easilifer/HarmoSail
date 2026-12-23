@@ -3,8 +3,13 @@ import test from 'node:test';
 import { splitTerminalLine } from '../entry/src/main/ets/input/TerminalLine.ts';
 import {
   TerminalInput, TerminalGesture, terminalGrid, shiftedKey, nextPoint, modifierCtrl, modifierShift, modifierAlt,
-  keyboardRows, sideKeyHeight, terminalText, useSideKeyboard
+  keyboardRows, keyWeight, useFullKeyboard, sideKeyHeight, terminalText, useSideKeyboard
 } from '../entry/src/main/ets/input/TerminalInput.ts';
+
+import {
+  defaultShortcuts, shortcutList, shortcutRows, placeShortcut, keyHeight, keyFont, controlKeys,
+  keyboardActions, editingKeys, functionKeys, shellKeys
+} from '../entry/src/main/ets/input/TerminalShortcuts.ts';
 
 const run = (text, foreground = -1) => ({ text, foreground, background: -1, bold: false });
 
@@ -137,16 +142,49 @@ test('failed sends are retryable, and pasted text is not a shortcut', () => {
   assert.equal(shiftedKey('a'),'A');
 });
 
-test('both keyboard pages expose all PC characters and F1 to F12 exactly once', () => {
-  const base = keyboardRows(false, false).flat();
+test('compact starts with digits, full exposes the whole PC layout without a Fn layer', () => {
+  const compact = keyboardRows(false, false);
+  const base = compact.flat();
   const symbols = keyboardRows(true, false).flat();
-  const functions = keyboardRows(false, true).flat();
-  for (let code=33;code<127;code++) {
-    const key=String.fromCharCode(code);
-    assert([...base,...symbols,...base.map(shiftedKey)].includes(key),key);
+  const full = keyboardRows(false, true);
+  assert.equal(compact.length, 5);
+  assert.equal(compact[0].join(''), '1234567890');
+  assert.deepEqual(keyboardRows(true, true), full);
+  for (const row of full) assert.equal(row.reduce((n, key) => n + keyWeight(key, true), 0), 60);
+  for (const key of ['Fn','Home','End','PgUp','PgDn','Ins','Del',...functionKeys])
+    assert(!base.includes(key) && !symbols.includes(key));
+  for (const key of [...editingKeys, ...functionKeys])
+    assert.equal(full.flat().filter(k => k === key).length, 1, key);
+  for (let code = 33; code < 127; code++) {
+    const key = String.fromCharCode(code);
+    assert([...base, ...symbols, ...base.map(shiftedKey)].includes(key), key);
+    assert([...full.flat(), ...full.flat().map(shiftedKey)].includes(key), key);
   }
-  for(let index=1;index<=12;index++)assert.equal(functions.filter(key=>key==='F'+index).length,1);
-  assert(base.includes('Backspace') && base.includes('PgUp') && base.includes('Enter'));
+  assert(base.includes('Backspace') && base.includes('Enter') && base.includes('Shift'));
+  for (const page of [false, true]) {
+    const keys = keyboardRows(page, false, ['Enter','Shift']).flat();
+    assert(!keys.includes('Enter') && !keys.includes('Shift'));
+  }
+});
+
+test('auto follows available keyboard width and releases hidden modifiers without submitting', () => {
+  assert(!useFullKeyboard('compact', 1440));
+  assert(useFullKeyboard('full', 320));
+  assert(!useFullKeyboard('invalid', 1440));
+  assert(!useFullKeyboard('auto', 599));
+  assert(useFullKeyboard('auto', 600));
+  const {input, sent} = fixture();
+  input.pc = true;
+  input.insert('draft');
+  input.toggle('Alt', 1);
+  input.toggle('Alt', 2);
+  input.toggle('Ctrl', 3);
+  input.applyShortcuts(['Switch'], true);
+  assert.equal(input.mask(), modifierAlt | modifierCtrl);
+  input.applyShortcuts(['Switch'], false);
+  assert.equal(input.mask(), 0);
+  assert.equal(input.draft, 'draft');
+  assert.deepEqual(sent, []);
 });
 
 test('pasting does not invoke modifiers, submit a line or inject terminal controls', () => {
@@ -302,4 +340,54 @@ test('viewport and touch gestures use the same grid; scrolling never ends as an 
   assert.equal(gesture.move(173,70,105),1);
   assert(!gesture.finish(173,70));
   assert.equal(terminalText([{text:'中',row:0},{text:'文',row:0},{text:'X',row:2}],3),'中文\n\nX\n');
+});
+
+test('shortcut bar starts with the original single row and wraps once, including on restore', () => {
+  const original = ['Ctrl','Ctrl+C','Tab','Left','Up','Down','Right','Enter'];
+  let keys = shortcutList(defaultShortcuts);
+  assert.deepEqual(shortcutRows(keys), [original]);
+  keys = placeShortcut(keys, 'Switch', 8);
+  assert.deepEqual(shortcutRows(keys), [original, ['Switch']]);
+  keys = placeShortcut(keys, 'Switch', 0);
+  assert.deepEqual(keys, ['Switch', ...original]);
+  keys = placeShortcut(keys, 'Switch', 8);
+  assert.deepEqual(keys, [...original, 'Switch']);
+  for (const k of functionKeys) keys = placeShortcut(keys, k, keys.length);
+  assert.equal(keys.length, 16);
+  assert.deepEqual(placeShortcut(keys, 'Hide', 0), keys);
+  const moved = placeShortcut(keys, 'F7', 0);
+  assert.equal(moved[0], 'F7');
+  assert.equal(moved.length, 16);
+  assert.deepEqual(shortcutList(moved.join(' ')), moved);
+  assert.deepEqual(shortcutList('Ctrl Ctrl invalid Tab'), ['Ctrl','Tab']);
+  assert.deepEqual(shortcutList('corrupt'), original);
+  assert.deepEqual(shortcutRows(shortcutList('')), []);
+  assert.deepEqual(shortcutList([...moved, 'F12'].join(' ')), moved);
+  assert.deepEqual(placeShortcut(original, 'unknown', 1), original);
+  for (const key of [...keyboardActions, ...editingKeys, ...functionKeys, ...shellKeys, ...controlKeys])
+    assert.deepEqual(shortcutList(key), [key]);
+  assert.deepEqual([0,1,2].map(keyHeight), [30,34,40]);
+  assert.deepEqual([0,1,2].map(keyFont), [9,10,11]);
+});
+
+test('removing the switch or a locked modifier cannot strand the session or send a draft', () => {
+  const {input, sent} = fixture();
+  input.insert('saved');
+  input.pc = true;
+  input.toggle('Alt', 0);
+  input.toggle('Alt', 90);
+  input.toggle('Shift', 200);
+  input.applyShortcuts(['Alt', 'Switch']);
+  assert.equal(input.mask(), modifierAlt | modifierShift);
+  assert(input.pc);
+  input.applyShortcuts(shortcutList(defaultShortcuts));
+  assert(!input.pc);
+  assert.equal(input.mask(), 0);
+  assert.equal(input.draft, 'saved');
+  assert.deepEqual(sent, []);
+  for (const key of controlKeys) {
+    assert(input.press(key));
+    assert.equal(sent.at(-1), String.fromCharCode(key.charCodeAt(5) - 64));
+  }
+  assert.equal(input.draft, '');
 });

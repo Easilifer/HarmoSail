@@ -34,16 +34,46 @@ function chord(text: string, mask: number): string {
   return (mask & modifierAlt ? '\x1b' : '') + value;
 }
 
-export function keyboardRows(symbols: boolean, fn: boolean): string[][] {
+export function useFullKeyboard(layout: string, availableWidth: number): boolean {
+  return layout === 'full' || (layout === 'auto' && availableWidth >= 600);
+}
+
+export function keyboardRows(symbols: boolean, full: boolean, shortcuts: string[] = []): string[][] {
+  if (full) {
+    return [
+      ['Esc', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'Del'],
+      [String.fromCharCode(96)].concat('1234567890-='.split(''), ['Backspace']),
+      ['Tab'].concat('qwertyuiop[]\\'.split('')),
+      ['Ctrl'].concat("asdfghjkl;'".split(''), ['Enter']),
+      ['Shift'].concat('zxcvbnm,./'.split(''), ['PgUp', 'Up', 'PgDn']),
+      ['Alt', 'Ins', 'Space', 'Home', 'End', 'Left', 'Down', 'Right']
+    ];
+  }
+  const bottom = ['/', '-', '_', 'Space', symbols ? ',' : '.', ':'];
+  if (!shortcuts.includes('Enter')) bottom.push('Enter');
+  const lower = symbols ? ['ABC', '+', '=', String.fromCharCode(96), "'", '?', ';', '"', 'Backspace'] :
+    ['#+=', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'Backspace'];
+  if (!shortcuts.includes('Shift')) lower.splice(1, 0, 'Shift');
   return [
-    fn ? ['Fn', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6'] : ['Fn', 'Home', 'End', 'PgUp', 'PgDn', 'Ins', 'Del'],
-    fn ? ['F7', 'F8', 'F9', 'F10', 'F11', 'F12'] : '1234567890'.split(''),
+    '1234567890'.split(''),
     symbols ? '!@#$%^&*()'.split('') : 'qwertyuiop'.split(''),
     symbols ? '~|[]{}<>\\'.split('') : 'asdfghjkl'.split(''),
-    symbols ? ['ABC', '+', '=', String.fromCharCode(96), "'", '?', ';', '"', 'Backspace'] :
-      ['#+=', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'Backspace'],
-    ['/', '-', '_', 'Space', symbols ? ',' : '.', ':', 'Enter']
+    lower, bottom
   ];
+}
+
+// Each full row spans 15 standard keys, in quarter-key units.
+export function keyWeight(name: string, full: boolean): number {
+  if (!full) return name === 'Space' ? 3 : 1;
+  switch (name) {
+    case 'Space': return 24;
+    case 'Enter': return 9;
+    case 'Ctrl': return 7;
+    case 'Shift': case 'Backspace': return 8;
+    case 'Esc': case 'Del': case 'Tab': case '\\':
+    case 'Alt': case 'Ins': case 'Home': case 'End': return 6;
+    default: return 4;
+  }
 }
 
 function previousPoint(text: string, position: number): number {
@@ -65,7 +95,6 @@ export class TerminalInput {
   paging: boolean = false;
   live: boolean = false;
   symbols: boolean = false;
-  fn: boolean = false;
   locked: number = 0;
   private once: number = 0;
   private lastBit: number = 0;
@@ -92,6 +121,16 @@ export class TerminalInput {
 
   mask(): number {
     return this.locked | this.once;
+  }
+
+  applyShortcuts(keys: string[], full: boolean = false): void {
+    if (!keys.includes('Switch')) this.pc = false;
+    let mask = this.pc ? modifierShift : 0;
+    if (this.pc && full) mask |= modifierCtrl | modifierAlt;
+    for (const key of keys) mask |= modifierBit(key);
+    this.locked &= mask;
+    this.once &= mask;
+    this.lastBit &= mask;
   }
 
   setReading(reading: boolean): void {
@@ -214,7 +253,9 @@ export class TerminalInput {
 
   press(name: string): boolean {
     if (this.reading) return false;
-    if (name === 'Ctrl+C') return this.transmit('\x03', !this.live);
+    if (/^Ctrl\+[A-Z]$/.test(name)) {
+      return this.transmit(chord(name.slice(-1), modifierCtrl), !this.live && name === 'Ctrl+C');
+    }
     if (name === 'Esc') return this.transmit('\x1b');
     if (name.length === 1 || name === 'Space') return this.insert(name === 'Space' ? ' ' : name);
     const mask = this.mask();
