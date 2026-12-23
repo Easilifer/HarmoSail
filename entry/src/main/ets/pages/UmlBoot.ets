@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { TerminalPictureInPicture } from '../components/TerminalPictureInPicture';
+import { ShortcutSettings } from '../components/ShortcutSettings';
+import { defaultShortcuts } from '../input/TerminalShortcuts';
 import { AppearanceSettings } from '../components/AppearanceSettings';
 import { AppPalette, makePalette } from '../theme/Appearance';
 import { TerminalSessions, TerminalSession, DesktopState, LinuxInfo, SshState } from '../input/TerminalSessions';
@@ -44,6 +46,9 @@ PersistentStorage.persistProp<number>('umlBootMemory', 0);
 PersistentStorage.persistProp<number>('umlBootCpus', 0);
 PersistentStorage.persistProp<number>('umlRootCapacity', 0);
 PersistentStorage.persistProp<boolean>('desktopMouseMode', false);
+PersistentStorage.persistProp<string>('terminalShortcuts', defaultShortcuts);
+PersistentStorage.persistProp<number>('terminalKeySize', 1);
+PersistentStorage.persistProp<string>('terminalKeyboardLayout', 'compact');
 PersistentStorage.persistProp<number>('terminalFontSize', 14);
 PersistentStorage.persistProp<boolean>('terminalSwipePages', true);
 
@@ -1029,7 +1034,7 @@ struct UmlBoot {
   }
 
   private menuPageChanged(): void {
-    if (this.settingsPage !== 'home') {
+    if (this.settingsPage !== 'home' && this.settingsPage !== 'shortcuts') {
       setTimeout(() => { this.detailScroller.scrollTo({ xOffset: 0, yOffset: 0 }); }, 0);
     }
   }
@@ -1065,6 +1070,7 @@ struct UmlBoot {
       case 'background': return '后台运行';
       case 'terminal': return '终端';
       case 'desktop': return '桌面与交互';
+      case 'shortcuts': return '键盘快捷键';
       case 'appearance': return '外观设置';
       case 'software': return '预装软件';
       case 'network': return '网络';
@@ -1103,6 +1109,7 @@ struct UmlBoot {
   menuHome() {
     this.sectionTitle('App 设置')
     this.menuRow('外观设置', '终端字号、滑动与配色', 'appearance')
+    this.menuRow('键盘快捷键', '排列终端快捷键、切换虚拟键盘', 'shortcuts')
     this.sectionTitle('运行与交互')
     this.menuRow('后台运行', '系统小窗、窗口化与后台指引', 'background')
     this.menuRow('终端', '输入、快捷键与历史输出', 'terminal')
@@ -1156,7 +1163,7 @@ struct UmlBoot {
       this.sectionTitle('一体化输入')
       this.menuText('轻点 shell 提示符后的输入区域，使用鸿蒙键盘输入。按回车或底部 ↵ 执行命令。')
       this.sectionTitle('快捷操作')
-      this.menuText('底部快捷栏提供 Ctrl、Tab、方向键等操作。Ctrl+C 中断当前命令；↑ 和 ↓ 浏览 shell 命令历史。')
+      this.menuText('默认可用 Ctrl+C 中断命令，用 ↑ 和 ↓ 浏览命令历史。在「App 设置」的「键盘快捷键」中可调整顺序，添加切换键盘、收起和输入模式等按键。')
       this.sectionTitle('输出与滚动')
       this.menuText('上下滑动查看终端历史输出，回到最底部后继续跟随输出。长按文字可复制；终端保留程序输出的颜色、背景色与加粗样式。')
     } else if (this.settingsPage === 'desktop') {
@@ -1315,6 +1322,8 @@ struct UmlBoot {
           Column({ space: 8 }) { this.menuHome() }
             .width('100%').padding({ left: 16, right: 16, bottom: 24 }).alignItems(HorizontalAlign.Start)
         }.id('settings-menu-scroll').layoutWeight(1).width('100%').align(Alignment.TopStart)
+      } else if (this.settingsPage === 'shortcuts') {
+        ShortcutSettings()
       } else {
         Scroll(this.detailScroller) {
           Column({ space: 14 }) { this.settingsDetail() }

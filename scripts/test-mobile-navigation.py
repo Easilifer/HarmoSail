@@ -49,6 +49,32 @@ def main():
     def tap(key):
         shell('uitest uiInput click ' + position(wait_control(key, lambda n: n.get('enabled') == 'true')))
 
+    def configure_shortcuts():
+        # Only append test keys to an idle default bar. Preserve the user's key size.
+        expected = {'uml-control-keys', 'uml-interrupt', 'uml-send'} | {'uml-shortcut-' + str(i) for i in range(5)}
+        shell(f'uitest dumpLayout -b {bundle} -p {temporary}')
+        nodes = controls(json.loads(shell('cat ' + temporary)))
+        if not expected.issubset(nodes) or any(k.startswith(('terminal-key-', 'terminal-pc-')) for k in nodes):
+            raise RuntimeError('Run on a test session with the default terminal shortcuts.')
+        tap('mobile-settings')
+        tap('menu-shortcuts')
+        tap('shortcut-add-Switch')
+        wait_control('shortcut-slot-8')
+        tap('shortcut-add-Hide')
+        wait_control('shortcut-slot-9')
+        tap('settings-done')
+        wait_control('terminal-key-Switch')
+        wait_control('terminal-key-Hide')
+
+    def remove_test_shortcuts():
+        tap('mobile-settings')
+        tap('menu-shortcuts')
+        tap('shortcut-slot-9')
+        wait_control('shortcut-add-Hide')
+        tap('shortcut-slot-8')
+        wait_control('shortcut-add-Switch')
+        tap('settings-done')
+
     def stage(text):
         field = wait_control('uml-command', lambda n: not n.get('text'))
         if field.get('focused') != 'true':
@@ -129,6 +155,7 @@ def main():
         field = wait_control('uml-command')
         if field.get('text'):
             raise RuntimeError('The terminal already has a draft. Run on an idle test session.')
+        configure_shortcuts()
         draft = shell_text('uname -m') if args.octal_commands else 'uname -m'
         stage(draft)
         tap('terminal-key-Hide')
@@ -156,6 +183,7 @@ def main():
         progress = verify_progress_redraw()
         continuous_lines = verify_continuous_output()
         tty_bytes = verify_terminal_input()
+        remove_test_shortcuts()
         report.write_text(json.dumps(dict(draft=draft, guest_stdout='aarch64',
                                           returned_from_desktop=True, settings_closed=True,
                                           continuous_lines=continuous_lines, guest_tty_hex=tty_bytes,

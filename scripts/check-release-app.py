@@ -14,7 +14,7 @@ POLICY = Path('entry/src/main/resources/rawfile/privacy-policy.json')
 PERMISSIONS = {
     'ohos.permission.INTERNET', 'ohos.permission.GET_NETWORK_INFO',
     'ohos.permission.APPROXIMATELY_LOCATION', 'ohos.permission.LOCATION',
-    'ohos.permission.MICROPHONE',
+    'ohos.permission.MICROPHONE', 'ohos.permission.VIBRATE',
 }
 LIMIT = 4 * 1024 ** 3
 
@@ -40,7 +40,7 @@ def check_permissions(module):
     require({item['name'] for item in declared} == PERMISSIONS, 'Permissions differ from reviewed declaration')
     require(len(declared) == len(PERMISSIONS), 'Duplicate permission declarations')
     for permission in declared:
-        if permission['name'] in {'ohos.permission.INTERNET', 'ohos.permission.GET_NETWORK_INFO'}:
+        if permission['name'] in {'ohos.permission.INTERNET', 'ohos.permission.GET_NETWORK_INFO', 'ohos.permission.VIBRATE'}:
             continue
         require(bool(permission.get('reason')), 'Sensitive permission needs a reason')
         require(permission.get('usedScene', {}).get('when') == 'inuse', 'Sensitive permissions must be foreground only')

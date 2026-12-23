@@ -4,9 +4,10 @@ import { TerminalRun } from 'libharmosail.so';
 import { AppPalette, makePalette } from '../theme/Appearance';
 import { TerminalSession, TerminalSessions } from '../input/TerminalSessions';
 import { TerminalGesture, modifierBit, nextPoint, sideKeyHeight, terminalGrid, terminalText,
-  useSideKeyboard } from '../input/TerminalInput';
+  useFullKeyboard, useSideKeyboard } from '../input/TerminalInput';
 import { TerminalIme } from '../input/TerminalIme';
 import { splitTerminalLine } from '../input/TerminalLine';
+import { defaultShortcuts, shortcutList } from '../input/TerminalShortcuts';
 import { TerminalKeyboard } from './TerminalKeyboard';
 
 function colorOf(color: number, fallback: string): string {
@@ -17,6 +18,8 @@ function colorOf(color: number, fallback: string): string {
 export struct MobileTerminal {
   @StorageLink('appPalette') @Watch('paint') palette: AppPalette = makePalette('blue', true);
   @StorageLink('terminalFontSize') @Watch('measure') fontSize: number = 14;
+  @StorageLink('terminalShortcuts') @Watch('layoutChanged') shortcuts: string = defaultShortcuts;
+  @StorageLink('terminalKeyboardLayout') @Watch('layoutChanged') keyboardLayout: string = 'compact';
   @StorageLink('terminalSwipePages') swipePages: boolean = true;
   @StorageLink('umlForeground') @Watch('pause') foreground: boolean = true;
   @Prop @Watch('pause') blocked: boolean = false;
@@ -49,7 +52,7 @@ export struct MobileTerminal {
   @State private modifiers: number = 0;
   @State private locked: number = 0;
   @State private symbols: boolean = false;
-  @State private fn: boolean = false;
+  @State @Watch('layoutChanged') private keyboardWidth: number = 0;
   private mounted: boolean = false;
   private ready: boolean = false;
   private restoring: boolean = false;
@@ -87,11 +90,15 @@ export struct MobileTerminal {
     };
     this.ime.onFailure = () => {
       if (!this.usable()) return;
+      if (!shortcutList(this.shortcuts).includes('Switch')) {
+        this.message('系统输入法暂不可用，可在「键盘快捷键」中添加切换键');
+        return;
+      }
       this.session!.input.pc = true;
       this.syncInput();
-      this.message('系统输入法暂不可用，已切换电脑键盘');
+      this.message('系统输入法暂不可用，已切换到虚拟键盘');
     };
-    this.syncInput();
+    this.layoutChanged();
     this.measure();
     this.refreshFrame();
     window.getLastWindow(this.getUIContext().getHostContext()!).then((current: window.Window) => {
@@ -196,6 +203,16 @@ export struct MobileTerminal {
     }, 48);
   }
 
+  private fullKeyboard(): boolean {
+    return useFullKeyboard(this.keyboardLayout, this.keyboardWidth);
+  }
+
+  private layoutChanged(): void {
+    if (!this.session) return;
+    this.session.input.applyShortcuts(shortcutList(this.shortcuts), this.fullKeyboard());
+    this.syncInput();
+  }
+
   private syncInput(): void {
     const input = this.session!.input;
     this.draft = input.draft;
@@ -206,7 +223,6 @@ export struct MobileTerminal {
     this.paging = input.paging;
     this.modifiers = input.mask();
     this.locked = input.locked;
-    this.fn = input.fn;
     this.symbols = input.symbols;
   }
 
@@ -267,8 +283,10 @@ export struct MobileTerminal {
       input.toggle(name, Date.now());
     } else if (name === 'Switch' || name === 'Mode') {
       this.stopEditing();
-      if (name === 'Switch') input.pc = !input.pc;
-      else {
+      if (name === 'Switch') {
+        input.pc = !input.pc;
+        input.applyShortcuts(shortcutList(this.shortcuts), this.fullKeyboard());
+      } else {
         input.live = !input.live;
         input.consume();
         input.locked = 0;
@@ -277,8 +295,6 @@ export struct MobileTerminal {
       this.syncInput();
       this.updateGrid();
       this.resumeKeyboard();
-    } else if (name === 'Fn') {
-      input.fn = !input.fn;
     } else if (name === '#+=' || name === 'ABC') {
       input.symbols = !input.symbols;
     } else {
@@ -417,6 +433,7 @@ export struct MobileTerminal {
       const y = point.y - 8 + this.scroller.currentOffset().yOffset;
       const onInput = y >= this.historyHeight + this.cursorTop && y < this.historyHeight + this.cursorTop + this.lineHeight;
       if (!session.input.tapToType(session.following, onInput, this.selecting)) return;
+      session.input.applyShortcuts(shortcutList(this.shortcuts), this.fullKeyboard());
       if (this.editing) {
         if (!this.imeUp) this.ime.showForEditor();
         return;
@@ -607,8 +624,8 @@ export struct MobileTerminal {
           }
         })
       Column() {
-        TerminalKeyboard({ pc: this.pc, reading: this.reading, paging: this.paging, live: this.live, modifiers: this.modifiers,
-          locked: this.locked, fn: this.fn, symbols: this.symbols, compact: this.compact,
+        TerminalKeyboard({ shortcuts: this.shortcuts, pc: this.pc, reading: this.reading, paging: this.paging, live: this.live, modifiers: this.modifiers,
+          locked: this.locked, full: this.fullKeyboard(), symbols: this.symbols, compact: this.compact,
           sideSize: this.dockRight() ? sideKeyHeight(this.sideHeight) : 0,
           disabled: this.blocked || !this.foreground, action: (name: string) => this.action(name) })
       }.width(this.dockRight() ? '50%' : '100%').flexShrink(0)
@@ -616,6 +633,7 @@ export struct MobileTerminal {
       .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
         this.compact = Number(size.height) < 510;
         this.sideHeight = useSideKeyboard(Number(size.width), Number(size.height)) ? Number(size.height) : 0;
+        this.keyboardWidth = Number(size.width) / (this.sideHeight ? 2 : 1);
       })
   }
 }

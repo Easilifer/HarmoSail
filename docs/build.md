@@ -121,6 +121,7 @@ scripts/build.sh release-app
 | 权限 | 实际用途 | 申请时机 |
 | --- | --- | --- |
 | INTERNET | Linux 用户态网络、用户配置的软件源与服务 | 系统普通权限；Linux 在阅读同意政策后启动 |
+| VIBRATE | 终端快捷键与虚拟键盘的轻触反馈 | 按键时调用系统触感服务 |
 | GET_NETWORK_INFO | 宿主当前网络与 DNS 配置 | 网络后端运行时 |
 | APPROXIMATELY_LOCATION | Linux GNSS 接收器的大致位置 | 用户开启位置共享时请求，前台且有读者才订阅 |
 | LOCATION | Linux GNSS 接收器的精确位置 | 与大致位置一起请求，可仅允许大致位置 |
