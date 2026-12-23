@@ -227,6 +227,48 @@ test('collapsed keyboard needs explicit paging and never applies modifiers or se
   assert.deepEqual(sent,['PgUp','PgDn','End:4']);
 });
 
+test('a terminal tap reopens the phone IME without sending a draft or consuming modifiers', () => {
+  const {input, sent} = fixture();
+  input.setDraft('保留草稿', 2);
+  input.toggle('Ctrl', 100);
+  input.setReading(true);
+  assert(!input.tapToType(false, false, false));
+  assert(!input.tapToType(true, true, true));
+  input.paging = true;
+  assert(!input.tapToType(true, true, false));
+  assert(input.reading && input.paging);
+  input.paging = false;
+  assert(input.tapToType(false, true, false));
+  assert(!input.reading && !input.pc);
+  assert.equal(input.draft, '保留草稿');
+  assert.equal(input.start, 2);
+  assert.equal(input.mask(), modifierCtrl);
+  input.pc = true;
+  assert(!input.tapToType(true, true, false));
+  input.setReading(true);
+  assert(input.tapToType(true, false, false));
+  assert(!input.pc);
+  input.screenMode(true);
+  input.setReading(true);
+  assert(input.tapToType(true, true, false));
+  assert(input.live && !input.reading);
+  assert.deepEqual(sent, []);
+});
+
+test('long presses, selection drags and cancelled touches do not open an editor', () => {
+  const gesture = new TerminalGesture();
+  gesture.start(100, 36, 20);
+  assert(gesture.finish(104, 32, 200));
+  gesture.start(100, 36, 20);
+  assert(!gesture.finish(100, 36, 380));
+  gesture.start(100, 36, 20);
+  gesture.move(100, 50, 20);
+  assert(!gesture.finish(100, 36, 100));
+  gesture.start(100, 36, 20);
+  gesture.cancel();
+  assert(!gesture.finish(100, 36, 40));
+});
+
 test('landscape reserves terminal height beside a keyboard that fits eight rows', () => {
   assert(!useSideKeyboard(414, 720));
   assert(!useSideKeyboard(384, 310));

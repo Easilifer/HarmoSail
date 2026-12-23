@@ -59,6 +59,7 @@ export struct MobileTerminal {
   private field: TextAreaController = new TextAreaController();
   private canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private swipe: TerminalGesture = new TerminalGesture();
+  private keyboardTap: TerminalGesture = new TerminalGesture();
   private ime: TerminalIme = new TerminalIme();
   private resizeTimer: number = -1;
   private focusTimer: number = -1;
@@ -132,6 +133,7 @@ export struct MobileTerminal {
     if (this.caretTimer >= 0) clearTimeout(this.caretTimer);
     this.focusTimer = this.caretTimer = -1;
     this.swipe.cancel();
+    this.keyboardTap.cancel();
     this.imeUp = false;
     this.restoring = false;
     this.focusOnShow = false;
@@ -184,6 +186,7 @@ export struct MobileTerminal {
       this.caretTimer = -1;
       if (this.usable() && !this.live && !this.pc && !this.reading) {
         const input = this.session!.input;
+        if (this.editing && !this.imeUp) this.ime.showForEditor();
         try {
           if (input.start === input.end) this.field.caretPosition(input.start);
           else this.field.setTextSelection(input.start, input.end);
@@ -395,6 +398,36 @@ export struct MobileTerminal {
     return this.reading ? this.paging : this.live && (this.tracking || (this.alternate && this.swipePages));
   }
 
+  private tapForKeyboard(event: TouchEvent): void {
+    if (!this.usable() || this.paging || this.selecting || event.touches.length > 1 ||
+      event.type === TouchType.Cancel) {
+      this.keyboardTap.cancel();
+      return;
+    }
+    const point = event.changedTouches[0] ?? event.touches[0];
+    if (!point) return;
+    if (event.type === TouchType.Down) {
+      this.keyboardTap.start(point.windowX, point.windowY);
+    } else if (event.type === TouchType.Move) {
+      // Window coordinates keep a scroll under a stationary content point
+      // from being mistaken for a tap.
+      this.keyboardTap.move(point.windowX, point.windowY, this.lineHeight);
+    } else if (event.type === TouchType.Up && this.keyboardTap.finish(point.windowX, point.windowY)) {
+      const session = this.session!;
+      const y = point.y - 8 + this.scroller.currentOffset().yOffset;
+      const onInput = y >= this.historyHeight + this.cursorTop && y < this.historyHeight + this.cursorTop + this.lineHeight;
+      if (!session.input.tapToType(session.following, onInput, this.selecting)) return;
+      if (this.editing) {
+        if (!this.imeUp) this.ime.showForEditor();
+        return;
+      }
+      if (this.ime.wanted) return;
+      this.syncInput();
+      this.followCursor();
+      this.resumeKeyboard();
+    }
+  }
+
   private sendMouse(horizontal: number, vertical: number, button: number): void {
     if (!this.usable() || !this.tracking || this.reading || !this.live) return;
     const session = this.session!;
@@ -440,7 +473,7 @@ export struct MobileTerminal {
         .fontFamily('monospace').fontSize(this.fontSize.toString() + 'vp').lineHeight(this.lineHeight)
         .textIndent(this.draft ? this.indent : 0).wordBreak(WordBreak.BREAK_ALL)
         .fontColor(this.palette.foreground).caretColor(this.palette.accent).accessibilityText('终端输入')
-        .enabled(!this.blocked).enablePreviewText(false).enterKeyType(EnterKeyType.Go)
+        .enabled(!this.blocked).enableKeyboardOnFocus(true).enablePreviewText(false).enterKeyType(EnterKeyType.Go)
         .onAppear(() => {
           this.fieldReady = true;
           if (this.focusOnShow) this.resumeKeyboard();
@@ -533,6 +566,7 @@ export struct MobileTerminal {
         .copyOption(this.applicationScroll() ? CopyOptions.None : CopyOptions.LocalDevice)
         .onTextSelectionChange((start: number, end: number) => {
           this.selecting = start >= 0 && end >= 0 && start !== end;
+          if (this.selecting) this.keyboardTap.cancel();
         })
         .onCopy(() => { this.selecting = false; })
         .onTouch((event: TouchEvent) => this.touch(event))
@@ -554,11 +588,7 @@ export struct MobileTerminal {
         .flexBasis(0).flexGrow(1).align(Alignment.TopStart)
         .backgroundColor(this.palette.canvas).padding({ left: 12, right: 12, top: 8, bottom: 6 })
         .enableScrollInteraction(!this.applicationScroll())
-        .onClick(() => {
-          if (!this.usable() || this.pc || this.reading || this.selecting || this.editing ||
-            this.ime.wanted || !this.session!.following) return;
-          this.resumeKeyboard();
-        })
+        .onTouch((event: TouchEvent) => this.tapForKeyboard(event))
         .onSizeChange((_old: SizeOptions, next: SizeOptions) => {
           this.viewportWidth = Number(next.width) - 24;
           this.viewportHeight = Number(next.height) - 14;

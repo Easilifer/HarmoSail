@@ -137,6 +137,10 @@ def main():
         for button in ('terminal-page-up', 'terminal-page-down', 'terminal-latest'):
             wait_control(button, lambda n: n.get('enabled') == 'true')
         tap('terminal-select')
+        # A short tap on the transcript must also restore the phone editor.
+        tap('uml-console')
+        wait_control('uml-command', lambda n: n.get('text') == draft and n.get('focused') == 'true')
+        tap('terminal-key-Hide')
         tap('terminal-expand')
         wait_control('uml-command', lambda n: n.get('text') == draft)
         tap('mobile-desktop')

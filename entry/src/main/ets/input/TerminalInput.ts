@@ -99,6 +99,15 @@ export class TerminalInput {
     this.paging = false;
   }
 
+  tapToType(atEnd: boolean, onInput: boolean, selecting: boolean): boolean {
+    if (selecting || this.paging || (!atEnd && !onInput) || (this.pc && !this.reading)) return false;
+    // A text tap asks for the phone IME. The explicit keyboard button still
+    // restores the last keyboard, including the PC layout.
+    this.pc = false;
+    this.setReading(false);
+    return true;
+  }
+
   browse(name: string): boolean {
     if (!this.reading || !this.paging) return false;
     if (name !== 'PgUp' && name !== 'PgDn' && name !== 'Latest') return false;
@@ -250,14 +259,16 @@ export function terminalText(cells: TerminalCell[], last: number, history: Termi
 
 export class TerminalGesture {
   private active: boolean = false;
+  private began: number = 0;
   private dragged: boolean = false;
   private horizontalDrag: boolean = false;
   private startX: number = 0;
   private startY: number = 0;
   private anchor: number = 0;
 
-  start(horizontal: number, vertical: number): void {
+  start(horizontal: number, vertical: number, now: number = Date.now()): void {
     this.active = true;
+    this.began = now;
     this.dragged = false;
     this.horizontalDrag = false;
     this.startX = horizontal;
@@ -279,8 +290,9 @@ export class TerminalGesture {
     return Math.max(-6, Math.min(6, ticks));
   }
 
-  finish(horizontal: number, vertical: number): boolean {
-    const tap = this.active && !this.dragged && Math.abs(horizontal - this.startX) <= 7 &&
+  finish(horizontal: number, vertical: number, now: number = Date.now()): boolean {
+    const tap = this.active && !this.dragged && now >= this.began && now - this.began < 350 &&
+      Math.abs(horizontal - this.startX) <= 7 &&
       Math.abs(vertical - this.startY) <= 7;
     this.cancel();
     return tap;

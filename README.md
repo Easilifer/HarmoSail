@@ -46,6 +46,7 @@ Application views captured on Pura X Max. Select an image for a closer look.
 
 The terminal in this source tree updates the Linux PTY dimensions when the available space or font size changes. Prompts can use the full row before input wraps. Adjust the font under App Settings → Appearance. Tap the number to restore the default.
 
+- Tap the input line or tap the terminal while it follows the cursor to reopen the phone keyboard. Your draft and caret position are preserved. Scrolling through history, selecting text and swiping through pages keep the keyboard hidden.
 - Tap Ctrl, Alt or Shift before typing an English letter with the phone IME or pressing an arrow key. Double-tap to lock a modifier and tap again to release it. Select 电脑 for the PC keyboard, symbols and Fn keys.
 - Line mode keeps a local draft until submission. Switching to the alternate screen in Vim or Nano selects live input automatically. You can also switch manually. Enable mouse reporting in the program for taps and scrolling, for example with `:set mouse=a` in Vim or `nano -m`. The page-key swipe fallback for full-screen programs without mouse reporting can be disabled in Appearance.
 - Select 收起 to hide the keyboard and shortcuts while keeping the draft, caret and modifiers. Swipes initially scroll the local view. Long-press text and drag either handle to select across scrollback and the active screen. 回到光标 scrolls to the local end. 展开键盘 restores input.

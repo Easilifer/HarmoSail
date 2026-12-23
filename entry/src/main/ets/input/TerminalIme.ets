@@ -35,6 +35,13 @@ export class TerminalIme {
     }
   };
 
+  // TextArea already owns the IME in line mode. Reopen it without replacing
+  // the field's native editing connection or its composition.
+  showForEditor(): void {
+    if (this.attached || this.wanted) return;
+    try { this.controller.showTextInput().catch(() => {}); } catch (_) {}
+  }
+
   setVisible(show: boolean): void {
     if (this.wanted === show) return;
     this.wanted = show;
