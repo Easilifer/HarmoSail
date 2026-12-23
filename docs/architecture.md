@@ -105,6 +105,8 @@ ArkUI 异步读取已打包的镜像，N-API 调用 Session 启动工作线程�
 
 完整版 Debian 启动后，宿主通过原有私有控制台引导 `native/terminal/session_agent.py`，由当前登录用户创建独立的 Unix PTY 和交互式 shell。控制通道不开放网络监听；源代码经 `scripts/prepare-terminal-agent.py` 生成随应用携带的压缩引导，不在运行时下载代码。每个终端的输入、输出、终端协议回复、草稿和滚动位置按会话 ID 隔离，文件与网络仍属于同一台 Debian。后台终端持续排空输出，单次最多保留八个会话。
 
+终端代理在 `open` 时可接收整数 `rows`（2–200）和 `cols`（2–500），两者均省略时沿用 30 行、160 列。运行中的会话可用 `resize` 同时指定行列数。代理仅调整对应 ID 的 PTY，在 `opened` 和 `resized` 事件中返回行列数。尺寸参数无效时返回 `error`，保留原尺寸。
+
 关闭前按 POSIX 会话检查关联任务；关闭时发送挂断并释放 PTY，其他终端不受影响。已脱离该终端的进程遵循 Linux 自身的生命周期。Bash 使用追加历史的提示符钩子，用户自己的启动文件仍可覆盖；屏幕滚动历史目前只在当前应用进程内保留，不等于进程重启后的恢复。
 
 `tests/terminal-sessions.py` 在 Linux ARM64 runner 上用真实 PTY 检查目录、环境变量、共享文件、并行输出、UTF-8/ANSI、Ctrl+C、关闭和数量上限。最终还需在 UML Debian 和签名鸿蒙应用内验收；宿主上的 Python 测试不能替代来宾验收。
