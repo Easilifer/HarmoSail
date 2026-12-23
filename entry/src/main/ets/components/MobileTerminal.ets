@@ -635,6 +635,7 @@ export struct MobileTerminal {
           this.keyboardWidth = Number(size.width);
         })
     }.width('100%').height('100%').backgroundColor(this.palette.canvas)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
         this.compact = Number(size.height) < 510;
         this.sideHeight = useSideKeyboard(Number(size.width), Number(size.height)) ? Number(size.height) : 0;
