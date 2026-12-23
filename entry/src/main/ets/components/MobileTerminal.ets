@@ -630,11 +630,14 @@ export struct MobileTerminal {
           sideSize: this.dockRight() ? sideKeyHeight(this.sideHeight) : 0,
           disabled: this.blocked || !this.foreground, action: (name: string) => this.action(name) })
       }.width(this.dockRight() ? '50%' : '100%').flexShrink(0)
+        // The system IME reduces height but leaves the shortcut bar at full width.
+        .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
+          this.keyboardWidth = Number(size.width);
+        })
     }.width('100%').height('100%').backgroundColor(this.palette.canvas)
       .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
         this.compact = Number(size.height) < 510;
         this.sideHeight = useSideKeyboard(Number(size.width), Number(size.height)) ? Number(size.height) : 0;
-        this.keyboardWidth = Number(size.width) / (this.sideHeight ? 2 : 1);
       })
   }
 }

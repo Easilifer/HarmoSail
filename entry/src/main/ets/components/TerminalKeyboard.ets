@@ -211,16 +211,18 @@ export struct TerminalKeyboard {
             this.keyRow(row, false)
           }, (row: string[]) => row.join(' '))
         }.width('100%').padding({ left: keyboardGutter, right: keyboardGutter })
-          .backgroundColor('#66' + this.palette.selected.substring(1))
+          .backgroundColor('#14' + this.palette.selected.substring(1))
         if (this.pc) {
           Column() {
             ForEach(keyboardRows(this.symbols, this.full, shortcutList(this.shortcuts)), (row: string[]) => {
               this.keyRow(row, true)
             }, (row: string[]) => row.join(' '))
           }.width('100%').padding({ left: keyboardGutter, right: keyboardGutter })
+            .backgroundColor(this.palette.background)
         }
       }
     }.width('100%').padding({ left: this.reading ? keyboardGutter : 0, right: this.reading ? keyboardGutter : 0 })
-      .backgroundColor(this.palette.background).enabled(!this.disabled || this.reading)
+      .backgroundColor(this.reading ? this.palette.background : Color.Transparent)
+      .enabled(!this.disabled || this.reading)
   }
 }
