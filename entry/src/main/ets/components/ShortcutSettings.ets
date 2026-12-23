@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { SettingsButtonGroup } from './SettingsButtonGroup';
 import { TerminalKeyFace } from './TerminalKeyFace';
 import { AppPalette, makePalette } from '../theme/Appearance';
 import { defaultShortcuts, shortcutsPerRow, shortcutLimit, availableShortcuts,
@@ -100,28 +101,10 @@ export struct ShortcutSettings {
     return availableShortcuts.filter((key: string) => !this.keys.includes(key));
   }
 
-  @Builder
-  picker(title: string, id: string, labels: string[], selected: () => number, choose: (index: number) => void) {
-    Row({ space: 6 }) {
-      Text(title).fontSize(15).fontColor(this.palette.foreground).layoutWeight(1)
-      ForEach(labels, (label: string, index: number) => {
-        Button(label, { type: ButtonType.Normal }).id(id + index)
-          .width(54).height(34).borderRadius(8).padding(0).fontSize(14)
-          .fontColor(selected() === index ? this.palette.selectedText : this.palette.secondary)
-          .backgroundColor(selected() === index ? this.palette.selected : this.palette.raised)
-          .accessibilitySelected(selected() === index).onClick(() => choose(index))
-      })
-    }.width('100%')
-  }
-
   build() {
     Column({ space: 10 }) {
-      this.picker('虚拟键盘', 'shortcut-layout-', ['精简', '完整', '自动'], () => layouts.indexOf(this.keyboardLayout),
-        (index: number) => { this.keyboardLayout = layouts[index]; })
-      this.picker('按键大小', 'shortcut-size-', ['小', '中', '大'], () => this.keySize,
-        (index: number) => { this.keySize = index; })
       Row({ space: 8 }) {
-        Text('当前快捷键').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.palette.foreground)
+        Text('当前快捷键').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.palette.foreground)
         Text(this.keys.length + ' / ' + shortcutLimit).fontSize(12).fontColor(this.palette.muted)
         Blank()
         Button('恢复默认', { type: ButtonType.Normal }).id('shortcut-reset').height(34).padding(0)
@@ -136,20 +119,26 @@ export struct ShortcutSettings {
         }
       }.width('100%').padding(4).backgroundColor(this.palette.canvas).borderRadius(12)
         .id('shortcut-preview').onDrop(() => this.drop(this.keys.length))
-      Text('备选按键').fontSize(16).fontWeight(FontWeight.Medium)
-        .fontColor(this.palette.foreground).margin({ top: 8 })
       Scroll() {
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(this.remaining(), (name: string) => {
-            this.choice(name)
-          }, (name: string) => name)
-        }.width('100%').padding(4).backgroundColor(this.palette.canvas).borderRadius(12)
-          .onDrop(() => {
-            if (this.keys.includes(this.dragging)) this.remove(this.dragging);
-            this.end();
-          })
+        Column({ space: 16 }) {
+          Text('备选按键').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.palette.foreground)
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(this.remaining(), (name: string) => {
+              this.choice(name)
+            }, (name: string) => name)
+          }.width('100%').padding(4).backgroundColor(this.palette.canvas).borderRadius(12)
+            .onDrop(() => {
+              if (this.keys.includes(this.dragging)) this.remove(this.dragging);
+              this.end();
+            })
+          SettingsButtonGroup({ title: '虚拟键盘', idPrefix: 'shortcut-layout-', labels: ['精简', '完整', '自动'],
+            current: layouts.indexOf(this.keyboardLayout),
+            choose: (index: number) => { this.keyboardLayout = layouts[index]; } })
+          SettingsButtonGroup({ title: '按键大小', idPrefix: 'shortcut-size-', labels: ['小', '中', '大'],
+            current: this.keySize, choose: (index: number) => { this.keySize = index; } })
+        }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 6, bottom: 32 })
       }.id('shortcut-options').width('100%').layoutWeight(1).align(Alignment.TopStart)
     }.width('100%').layoutWeight(1).alignItems(HorizontalAlign.Start)
-      .padding({ left: 16, right: 16, top: 14 })
+      .padding({ left: 20, right: 20, top: 14 })
   }
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import { SettingsButtonGroup } from './SettingsButtonGroup';
 import { common } from '@kit.AbilityKit';
 import { AppPalette, makePalette, applyAppearance } from '../theme/Appearance';
+
+const modes = ['system', 'light', 'dark'];
 
 @Component
 export struct AppearanceSettings {
@@ -12,15 +15,6 @@ export struct AppearanceSettings {
 
   private update(): void {
     applyAppearance(this.getUIContext().getHostContext() as common.UIAbilityContext);
-  }
-
-  @Builder
-  modeButton(label: string, id: string) {
-    Button(label, { type: ButtonType.Normal }).id('appearance-mode-' + id).layoutWeight(1).height(42)
-      .borderRadius(10).fontSize(14).fontWeight(this.mode === id ? FontWeight.Bold : FontWeight.Medium)
-      .backgroundColor(this.mode === id ? this.palette.selected : this.palette.raised)
-      .fontColor(this.mode === id ? this.palette.selectedText : this.palette.secondary)
-      .accessibilitySelected(this.mode === id).onClick(() => { this.mode = id; this.update(); })
   }
 
   @Builder
@@ -62,12 +56,9 @@ export struct AppearanceSettings {
         Toggle({ type: ToggleType.Switch, isOn: this.swipePages }).id('terminal-page-swipes')
           .onChange((enabled: boolean) => { this.swipePages = enabled; })
       }.width('100%')
-      Text('模式').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.palette.foreground)
-      Row({ space: 8 }) {
-        this.modeButton('跟随系统', 'system')
-        this.modeButton('浅色', 'light')
-        this.modeButton('深色', 'dark')
-      }.width('100%')
+      SettingsButtonGroup({ title: '模式', idPrefix: 'appearance-mode-', labels: ['跟随系统', '浅色', '深色'],
+        ids: modes, current: modes.indexOf(this.mode),
+        choose: (index: number) => { this.mode = modes[index]; this.update(); } })
       Text('配色').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.palette.foreground).margin({ top: 8 })
       Grid() {
         GridItem() { this.accentButton('绿', 'green') }
