@@ -19,6 +19,17 @@ struct TerminalStyle {
 struct TerminalRun {
     std::string text;
     TerminalStyle style;
+    int row = -1;
+    int column = 0;
+    int width = 0;
+};
+
+struct ConsoleFrame {
+    std::vector<TerminalRun> history;
+    std::vector<TerminalRun> cells;
+    int rows, cols;
+    int cursorRow, cursorColumn;
+    bool cursorVisible, pendingWrap, alternate, mouse;
 };
 
 class ConsoleScreen {
@@ -26,6 +37,10 @@ public:
     ConsoleScreen(int rows = 30, int cols = 160);
     ~ConsoleScreen();
     void write(std::string_view input);
+    void resize(int rows, int cols);
+    ConsoleFrame frame() const;
+    std::string key(std::string_view name, int modifiers);
+    std::string mouse(int row, int col, int button, int modifiers);
     std::vector<TerminalRun> styledSnapshot() const;
     std::string snapshot() const;
     std::string takeReplies();

@@ -22,6 +22,8 @@
 
 终端使用 libvterm 0.3.3 解析来宾串口的控制序列。发布归档 SHA-256 为 `09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0`。上游源码及 MIT 许可证保存在 `third_party/libvterm/`，HAP 包含许可证及字符宽度实现的署名。[上游源码归档](https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz)
 
+本地调整 `screen.c` 和 `state.c` 的尺寸变更逻辑。首行已经是续行时从屏幕边界开始重排，过长行的开头进入历史，末尾保留在屏幕上。备用屏打开时独立维护主屏历史与保存的光标，缩小窗口后恢复到有效单元格。在 `vterm.h` 和 `state.c` 中提供只读的待换行状态查询，供移动端定位本地草稿。
+
 ## Zstandard 磁盘导入
 
 HarmoSail 使用固定上游 Kernarium 在 `dependencies/manifest.tsv` 中指定的 Zstandard 1.5.7，提交为 `f8745da6ff1ad1e7bab384bd1f9d742439278e99`。在该提交的 `build/single_file_libs` 目录运行 `sh create_single_file_decoder.sh` 可复现 `third_party/zstd/zstddeclib.c`，SHA-256 为 `5eb38abe0a7eea13674b312a006df72002d4192f0f0b4d09e6f03fb927a1f3d0`。同目录的 `zstd.h` 和 `zstd_errors.h` 来自上游 `lib/`，解码器采用随附的 BSD 许可证。[Zstandard 源码](https://github.com/facebook/zstd/tree/f8745da6ff1ad1e7bab384bd1f9d742439278e99)

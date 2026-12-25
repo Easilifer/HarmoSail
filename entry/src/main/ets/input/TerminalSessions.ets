@@ -1,25 +1,42 @@
 // SPDX-License-Identifier: GPL-2.0-only
-import guest, { TerminalRun } from 'libharmosail.so';
+import guest, { TerminalFrame, TerminalViewport } from 'libharmosail.so';
 import { util } from '@kit.ArkTS';
 import { terminalAgent } from './TerminalAgent';
-import { TerminalLine, splitTerminalLine } from './TerminalLine';
+import { TerminalInput, TerminalGrid, terminalText } from './TerminalInput';
 
 export class TerminalSession {
   id: string;
   name: string;
-  draft: string = '';
-  line: TerminalLine = splitTerminalLine([]);
+  viewport: TerminalViewport = guest.terminalCreateViewport();
+  frame: TerminalFrame;
+  input: TerminalInput;
+  revision: number = 0;
+  requested: TerminalGrid;
   exited: boolean = false;
   unread: boolean = false;
   following: boolean = true;
   offset: number = 0;
   decoder: util.TextDecoder = util.TextDecoder.create('UTF-8');
-  render: (text: string) => TerminalRun[];
+  private send: (text: string) => boolean;
 
-  constructor(id: string, reply: (text: string) => void) {
+  constructor(id: string, send: (text: string) => boolean, rows: number = 30, cols: number = 44) {
     this.id = id;
     this.name = '终端 ' + id;
-    this.render = guest.terminalCreateStyledScreen(reply);
+    this.send = send;
+    this.input = new TerminalInput(this.viewport, send);
+    this.requested = { rows, cols };
+    this.frame = this.viewport.update('', rows, cols);
+  }
+
+  render(text: string, rows: number = this.frame.rows, cols: number = this.frame.cols): void {
+    this.frame = this.viewport.update(text, rows, cols);
+    if (this.frame.reply) this.send(this.frame.reply);
+    this.input.screenMode(this.frame.alternate);
+    this.revision++;
+  }
+
+  transcript(): string {
+    return terminalText(this.frame.cells, this.frame.cursorRow, this.frame.history);
   }
 }
 
@@ -34,6 +51,8 @@ export interface LinuxInfo {
 }
 
 interface BrokerEvent {
+  rows?: number;
+  cols?: number;
   fingerprint?: string;
   enabled?: boolean;
   info?: LinuxInfo;
@@ -48,6 +67,8 @@ interface BrokerEvent {
   seq?: number;
 }
 interface BrokerCommand {
+  rows?: number;
+  cols?: number;
   enabled?: boolean;
   key?: string;
   app?: string;
@@ -84,6 +105,7 @@ export class TerminalSessions {
     if (this.ready) this.enqueue({ op: 'desktop', id: '0', app: app });
   }
   private nextId: number = 1;
+  private grid: TerminalGrid = { rows: 30, cols: 44 };
   private queue: string[] = [];
   private base64: util.Base64Helper = new util.Base64Helper();
   private sequence: number = 0;
@@ -119,7 +141,19 @@ export class TerminalSessions {
   create(): void {
     if (!this.ready || this.sessions.length >= 8) return;
     const id = String(this.nextId++);
-    this.enqueue({ op: 'open', id: id });
+    this.enqueue({ op: 'open', id: id, rows: this.grid.rows, cols: this.grid.cols });
+  }
+
+  resize(session: TerminalSession, grid: TerminalGrid): void {
+    if (session.exited || (session.requested.rows === grid.rows && session.requested.cols === grid.cols)) return;
+    if (!session.id) {
+      session.requested = grid;
+      session.render('', grid.rows, grid.cols);
+      return;
+    }
+    if (session !== this.active() || !this.ready) return;
+    this.grid = session.requested = grid;
+    this.enqueue({ op: 'resize', id: session.id, rows: grid.rows, cols: grid.cols });
   }
 
   select(id: string): void {
@@ -150,10 +184,13 @@ export class TerminalSessions {
   }
 
   send(text: string, id: string = this.activeId): boolean {
+    return this.sendBytes(new util.TextEncoder().encodeInto(text), id);
+  }
+
+  sendBytes(bytes: Uint8Array, id: string): boolean {
     const session = this.sessions.find((item: TerminalSession) => item.id === id);
-    if (!session || session.exited || this.queue.length > 32) return false;
-    const bytes = new util.TextEncoder().encodeInto(text);
-    if (bytes.length > 16384) return false;
+    if (!session || session.exited || bytes.length === 0 || bytes.length > 16384 ||
+      this.queue.length + Math.ceil(bytes.length / 1500) > 32) return false;
     for (let offset = 0; offset < bytes.length; offset += 1500) {
       this.enqueue({ op: 'write', id: id, seq: ++this.sequence,
         data: this.base64.encodeToStringSync(bytes.slice(offset, offset + 1500)) });
@@ -208,13 +245,18 @@ export class TerminalSessions {
       this.changed();
     } else if (event.kind === 'opened') {
       const id = event.id;
-      this.sessions.push(new TerminalSession(id, (reply: string) => { this.send(reply, id); }));
+      this.sessions.push(new TerminalSession(id, (text: string) => this.send(text, id), event.rows, event.cols));
       this.select(id);
+    } else if (event.kind === 'resized') {
+      const session = this.sessions.find((item: TerminalSession) => item.id === event.id);
+      if (!session || !event.rows || !event.cols) return;
+      session.render('', event.rows, event.cols);
+      this.changed();
     } else if (event.kind === 'output') {
       const session = this.sessions.find((item: TerminalSession) => item.id === event.id);
       if (!session || !event.data) return;
       const text = session.decoder.decodeToString(this.base64.decodeSync(event.data), { stream: true });
-      session.line = splitTerminalLine(session.render(text));
+      session.render(text);
       session.unread = session.id !== this.activeId;
       this.changed();
     } else if (event.kind === 'exited') {

@@ -19,8 +19,8 @@ def _collect(tree):
 
 def controls(tree):
     nodes = _collect(tree)
-    # The mobile view paints the last styled line next to its native editor.
-    # Keep a single serial transcript for device assertions.
+    # Older builds expose scrollback and the live screen separately.
+    # Leave the prompt node available to tests that require one native selection.
     if 'uml-prompt' in nodes:
         history = nodes.get('uml-console', nodes['uml-prompt']).copy()
         text = nodes.get('uml-console', {}).get('text', '')
