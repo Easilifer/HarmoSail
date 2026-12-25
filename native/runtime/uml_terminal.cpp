@@ -243,7 +243,10 @@ void boot(std::string filesDir, unsigned requestedMiB, unsigned rootMiB, std::st
             argv[cmd.size() - 1] = nullptr;
             rc = run(&hooks, static_cast<int>(cmd.size() - 1), argv.data());
         }
-        const auto kind = endKind ? endKind() : HARMOSAIL_END_UNKNOWN;
+        // The maintenance callback already verified the restart before the
+        // replacement was published. Do not query the stopped guest again.
+        const auto kind = shrinkFromMiB ? HARMOSAIL_END_RESTART :
+            (endKind ? endKind() : HARMOSAIL_END_UNKNOWN);
         if (kind == HARMOSAIL_END_RESTART && rc == 1) terminal.endReason.store("restart");
         else if (kind == HARMOSAIL_END_BOOTLOADER) terminal.endReason.store("bootloader");
         else if (rc && rc != -ECANCELED) throw std::runtime_error("kernel status " + std::to_string(rc));
@@ -284,7 +287,7 @@ void boot(std::string filesDir, unsigned requestedMiB, unsigned rootMiB, std::st
         keyEvent = nullptr;
         contextClick = nullptr;
         mouseEvent = nullptr;
-        if (microphoneEnable) microphoneEnable(false);
+        if (!shrinkFromMiB && microphoneEnable) microphoneEnable(false);
         microphoneEnable = nullptr;
         captureAllowed = nullptr;
         sshForward = nullptr;
@@ -292,7 +295,9 @@ void boot(std::string filesDir, unsigned requestedMiB, unsigned rootMiB, std::st
         receiverClear = nullptr;
         receiverReport = nullptr;
     }
-    if (lib) dlclose(lib);
+    // A maintenance boot is one-shot. Keep the guest mapped until process
+    // exit: pthread may invoke its TLS destructors after boot() returns.
+    if (lib && !shrinkFromMiB) dlclose(lib);
     if (ram >= 0) close(ram);
     terminal.active.store(false);
 }

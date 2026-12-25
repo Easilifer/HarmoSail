@@ -215,6 +215,7 @@ struct UmlBoot {
   @StorageLink('umlRootCapacity') rootCapacity: number = 0;
   @StorageLink('umlOverlayRequest') overlayRequest: string = '';
   @State overlayMiB: number = 0;
+  @State pendingShrink: string = '';
   @State shrinkFrom: number = 0;
   @State resizeTarget: number = 0;
   @State resizeNotice: string = '';
@@ -440,8 +441,8 @@ struct UmlBoot {
     return fileIo.accessSync(path) ? fileIo.statSync(path).size / 1048576 : 0;
   }
 
-  private startNative(): void {
-    if (this.timer >= 0) return;
+  private startNative(confirmedShrink: string = ''): void {
+    if (!this.attached || this.timer >= 0 || this.pendingShrink) return;
     const context = this.getUIContext().getHostContext()!;
     try {
       this.spaceNotice = startSpaceNotice(context.filesDir, context.cacheDir, this.nextDisk);
@@ -456,8 +457,16 @@ struct UmlBoot {
       this.status = '正在启动';
       const memory = this.nextMemory || (this.mobileDesktop && isBundledDesktop(this.nextDisk) ? 1536 : 0);
       this.overlayMiB = this.overlaySize(context.filesDir, this.nextDisk);
-      const plan = capacityPlan(this.nextDisk, this.overlayMiB, this.overlayRequest, this.rootCapacity);
+      const plan = capacityPlan(this.nextDisk, this.overlayMiB, confirmedShrink || this.overlayRequest, this.rootCapacity);
       this.resizeTarget = plan.target;
+      if (plan.shrinkFrom && !confirmedShrink) {
+        // Keep only the disk-bound request in memory. Closing the page must
+        // never turn a pending choice into permission to shrink on restart.
+        this.pendingShrink = this.overlayRequest;
+        this.overlayRequest = '';
+        this.status = '等待确认缩容';
+        return;
+      }
       this.shrinkFrom = plan.shrinkFrom;
       this.resizeNotice = '';
       this.desktopRequestSent = false;
@@ -476,6 +485,20 @@ struct UmlBoot {
       this.status = '启动失败';
       this.output = String(error);
     }
+  }
+
+  private resolveShrink(confirm: boolean): void {
+    const request = this.pendingShrink;
+    if (!request || !this.attached) return;
+    this.pendingShrink = '';
+    // Recheck available space, the selected image and its size before boot.
+    this.startNative(confirm ? request : '');
+  }
+
+  onBackPress(): boolean {
+    if (!this.pendingShrink) return false;
+    this.resolveShrink(false);
+    return true;
   }
 
   onPageShow(): void {
@@ -870,6 +893,8 @@ struct UmlBoot {
       clearInterval(this.timer);
       this.timer = -1;
       const reason = guest.terminalEndReason();
+      // Wait for worker teardown before showing the result or restarting.
+      guest.terminalStop();
       if (reason === 'restart') {
         this.resizeNotice = '可写盘已调整至 ' + (this.resizeTarget / 1024) + ' GiB，正在重新打开鸿舟。';
         this.restartForDisk();
@@ -1239,11 +1264,11 @@ struct UmlBoot {
       return;
     }
     this.getUIContext().showAlertDialog({
-      title: '将可写盘从 ' + (current / 1024) + ' 缩到 ' + (value / 1024) + ' GiB？',
-      message: '下次启动会先复制可写盘，再离线检查和缩容。' + space +
-        '请先备份重要文件。检查失败时保留原盘，重启前可随时撤销。',
+      title: '计划将可写盘从 ' + (current / 1024) + ' 缩到 ' + (value / 1024) + ' GiB？',
+      message: '下次启动时会再次询问，确认后才会缩容。请先备份重要文件。\n\n' + space +
+        '缩容后释放的空间可供手机使用。未占用的部分原本就可用，因此实际释放量可能小于容量差。',
       primaryButton: { value: '取消', action: () => {} },
-      secondaryButton: { value: '下次启动缩容', action: () => {
+      secondaryButton: { value: '预约缩容', action: () => {
         if (this.active && this.overlayMiB === current && this.bootDisk === disk) this.overlayRequest = request;
       } }
     });
@@ -1369,11 +1394,11 @@ struct UmlBoot {
               .onClick(() => { this.overlayRequest = ''; })
           }.width('100%')
         }
-        this.menuText('可随时改选。请先保存工作，正常关闭 Linux 后重新打开鸿舟。缩容会检查副本，完成后自动重启。')
+        this.menuText('可随时改选。请保存工作，正常关闭 Linux 后重新打开鸿舟。缩容需在启动时再次确认。')
       } else {
         this.menuText('容量调整适用于 2、4 或 8 GiB 的 Debian 可写盘。')
       }
-      this.menuText('资源选择在下次启动 Linux 时生效。手机实际占用随写入增加。')
+      this.menuText('资源选择在下次启动 Linux 时生效。可写盘按实际写入占用手机空间，扩容不会立即占满所选容量。')
       Button('刷新用量').id('resource-refresh').sessionKey(this.palette).onClick(() => this.openMenuPage('performance'))
       Button(this.showStatistics ? '隐藏运行统计' : '显示运行统计').id('settings-statistics').sessionKey(this.palette)
         .onClick(() => { this.showStatistics = !this.showStatistics; this.lastSample = undefined;
@@ -1794,12 +1819,33 @@ struct UmlBoot {
     }.width('100%').height('100%').padding(this.mobileDesktop ? 0 : 12).backgroundColor(this.palette.background)
   }
 
+  @Builder
+  shrinkConfirmation() {
+    Scroll() {
+      Column({ space: 16 }) {
+        Text('现在缩小 Debian 可写盘吗？').id('resize-prompt')
+          .fontSize(21).fontWeight(FontWeight.Bold).fontColor(this.palette.foreground).width('100%')
+        Text((this.overlayMiB / 1024) + ' GiB → ' + (this.resizeTarget / 1024) + ' GiB')
+          .id('resize-capacity').fontSize(25).fontWeight(FontWeight.Medium).fontColor(this.palette.accent).width('100%')
+        this.menuText('只调整这块可写盘的容量上限，只读系统镜像不变。鸿舟会先复制现有数据，在副本上缩容。文件放不下或检查失败时，原盘会保留。')
+        this.menuText('检查通过后，副本会替换原盘。以后可以再扩容，但扩容不会把文件还原到之前的状态。请先备份重要文件，避免频繁调整。')
+        this.menuText('确认后请保持鸿舟在前台，完成后会自动重启。')
+        Button('取消缩容，按原容量启动').id('resize-cancel').sessionKey(this.palette)
+          .width('100%').defaultFocus(true).onClick(() => this.resolveShrink(false))
+        Button('确认缩容并启动').id('resize-confirm').sendKey(this.palette)
+          .width('100%').onClick(() => this.resolveShrink(true))
+      }.width('100%').constraintSize({ maxWidth: 480 }).padding(24)
+    }.width('100%').height('100%')
+  }
+
   build() {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(this.palette.background)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-      if (this.shrinkFrom) {
+      if (this.pendingShrink) {
+        this.shrinkConfirmation()
+      } else if (this.shrinkFrom) {
         Column({ space: 16 }) {
           if (!this.resizeNotice) {
             LoadingProgress().width(36).height(36).color(this.palette.accent)
